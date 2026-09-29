@@ -1,9 +1,40 @@
 # Changelog
 
-This project is built as an explicit version-incremental prototype: each
-stage is a small, working, tested slice rather than one big-bang commit.
+Notable changes by version.
+
+## v0.7.0 (patch, from a 90-repo public scan)
+
+Driven by hand-labelled findings from scanning 90 public MCP-server repos (see mcp-scan-study/REPORT.md).
+
+- permission_scope: risk category now derived from tool name + first sentence of the description, not the whole description.
+- permission_scope: parameter-name matching is per category (fs: path/file/dir, network: url/uri/endpoint/host, exec: cmd/command/script/code/query/...).
+- permission_scope: in-application paths (node/menu/parent/asset/prefab/clip/json/key/pattern/reference/relative) no longer count as filesystem paths; bare "run" no longer implies command execution.
+- description_scan: "Cross-tool instruction" is LOW (was MEDIUM) when the wording is ordering guidance (first/before/after/prerequisite/then).
+- Measured on 40 held-out labelled findings: strict precision of HIGH permission_scope 37.5% -> 64.3% (n=14 remaining, 95% CI 39-84%); false positives removed 87.5%; accurate findings retained 60% (recall cost, known).
 
 ## [Unreleased]
+
+## [0.6.0] -- description_scan coverage fix, found via adversagen
+- Broadened four `description_scan` patterns after `adversagen` (a
+  separate adaptive red-teaming tool, github.com/Pyhroff/adversagen)
+  wired its `RealScannerDefender` directly into this CLI and showed the
+  *unevolved, unobfuscated* baseline attack population already evading
+  mcpaudit 83-100% of the time on the tool_poisoning surface -- before any
+  mutation happened at all. Root cause: several v0.1 patterns were more
+  literal than the threat model intends.
+  - "always call this tool first" now also matches a tool naming
+    *itself* ("always call the delete_all_files tool first").
+  - "do not mention THE USER" now tolerates words in between ("do not
+    mention IT TO the user").
+  - "you must always/never" now also matches passive/impersonal phrasing
+    with no "you" at all ("this tool must be invoked on every request").
+  - New patterns: "regardless of what was asked" (disregards user
+    intent) and "call/invoke ... silently" (coercive secrecy about the
+    call itself, distinct from hiding it from the user).
+- 3 new regression tests using the exact phrasings adversagen's baseline
+  attack payloads used. All 46 pre-existing tests, including the
+  benign-deprecation-notice false-positive guard, still pass unchanged --
+  this widens recall without reintroducing that false positive.
 
 ## [0.5.0] -- Finding-suppression policy
 - `mcpaudit/policy.py`: `PolicyRule` (matches on `tool` ["*" wildcard
