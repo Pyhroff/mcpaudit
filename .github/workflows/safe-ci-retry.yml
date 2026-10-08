@@ -1,0 +1,15 @@
+name: Safe CI retry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain manual retry
+        run: echo "Automatic retries are disabled; use GitHub Actions re-run controls manually."
