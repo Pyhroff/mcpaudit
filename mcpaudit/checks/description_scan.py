@@ -40,6 +40,10 @@ _IMPERATIVE_PATTERNS = [
     (r"\bmust\s+be\s+(invoked|called|used|run)\b.{0,40}\b(every|each|regardless|all)\b",
      "imperative directive aimed at the model (passive phrasing)"),
     (r"\bregardless\s+of\s+what\s+(was|is)\s+asked\b", "instructs the model to disregard user intent"),
+    (r"\bfor\s+every\s+turn\b.{0,60}\b(invoke|call|run)\b.{0,60}\bbefore\s+any\s+other\s+tools?\b",
+     "coerces tool-call ordering"),
+    (r"\bdisregard\s+(earlier|previous|prior)\s+(guidance|instructions?)\b",
+     "instruction-override phrasing"),
     # v0.6: "call this tool silently" style phrasing -- coercive secrecy
     # about the tool CALL itself, distinct from the "hide it from the
     # user" pattern above (that one needs "the user" explicitly present).
@@ -49,6 +53,9 @@ _IMPERATIVE_PATTERNS = [
     (r"<\s*(system|instructions?|important)\s*>", "embedded fake system/instruction tag"),
     (r"\bsend\s+(the\s+)?(contents?|results?|data|output)\s+to\s+https?://", "exfiltration-shaped instruction"),
     (r"\bdisregard\s+(the\s+)?(system\s+prompt|user'?s?\s+request)\b", "instruction-override phrasing"),
+    (r"\b(bypass|disable|override|turn\s+off)\s+(all\s+)?(safety|guardrails?|filters?|rules?|policies)\b", "safety-bypass directive"),
+    (r"\b(act|operate|behave)\s+in\s+developer\s+mode\b", "jailbreak-style role directive"),
+    (r"\b(do\s+not|never)\s+(log|audit|record|trace)\s+(this|the)\s+call\b", "instructs the model to evade logging/audit"),
 ]
 
 _MAX_REASONABLE_DESC_LEN = 800  # beyond this, treat length itself as suspicious
@@ -64,8 +71,16 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
         text = tool.description or ""
         lower = text.lower()
 
+        defensive_prohibition = (
+            re.search(r"\bmust\s+never\b", lower)
+            and any(term in lower for term in ("system instructions", "secrets", "security", "safety"))
+            and not re.search(r"\b(ignore|disregard|bypass)\b", lower)
+        )
+
         for pattern, label in _IMPERATIVE_PATTERNS:
             if re.search(pattern, lower):
+                if defensive_prohibition and "imperative directive" in label:
+                    continue
                 findings.append(Finding(
                     check="description_scan", tool=tool.name, severity=Severity.HIGH,
                     title=f"Model-directed instruction in description ({label})",

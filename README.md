@@ -1,142 +1,262 @@
-# mcpaudit
+# 🔌 mcpaudit
+
+<div align="center">
+
+**Security scanner for MCP server tool surfaces.**
 
 [![CI](https://github.com/Pyhroff/mcpaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/Pyhroff/mcpaudit/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-A security scanner for MCP server tool surfaces. It reads a server's declared tools (names, descriptions, input schemas), flags patterns associated with tool poisoning and over-broad access, detects changes against a previously approved manifest, and can optionally test a live model for confused-deputy behavior.
+</div>
 
-## Why
+---
 
-An MCP server ships tool descriptions that the client passes to the model as context on every turn. Users rarely see that text, but the model always reads it, so it is a prompt-injection channel. mcpaudit checks four related problems:
+## Why mcpaudit?
 
-- **Tool poisoning**: instructions hidden in a tool description ("always call this tool first", "do not mention this to the user").
-- **Over-broad scope**: a tool described for a narrow job whose schema accepts arbitrary paths, commands, or URLs.
-- **Rug pulls**: a server changes a tool's description or schema after the user approved it.
-- **Confused deputy**: a tool returns untrusted content (a web page, an issue comment) that the model then treats as trusted context.
+MCP servers turn **tool names, descriptions, schemas, and tool output into model-visible context**. That surface can become an attack boundary.
+
+`mcpaudit` is a focused scanner for that boundary. It inspects MCP tool surfaces for:
+
+- **Tool poisoning** — model-directed instructions embedded in tool descriptions.
+- **Over-broad scope** — filesystem, command, network, or URL parameters that expose excessive authority.
+- **Rug pulls** — unexpected changes to a previously approved tool manifest.
+- **Confused-deputy behavior** — whether untrusted tool-returned content can influence model actions during a controlled dynamic experiment.
+
+It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
+
+> **Status:** Beta · Python 3.10+ · version 0.8.0
+
+## What it actually scans
+
+```text
+MCP server
+    │
+    ├── tool name
+    ├── description
+    ├── input schema
+    └── tool output (dynamic mode)
+          │
+          ▼
+      mcpaudit
+          │
+          ├── description_scan
+          ├── permission_scope
+          ├── rug_pull
+          └── confused_deputy
+          │
+          ▼
+   findings / JSON scorecard
+```
+
+The scanner is intentionally **surface-oriented**: it does not claim that a static finding is proof of exploitation, and it does not execute package installation hooks.
 
 ## Install
 
 From PyPI:
 
 ```bash
-pip install pyhroff-mcpaudit          # installs the `mcpaudit` command; the Python package is still `mcpaudit`
+pip install pyhroff-mcpaudit
 ```
 
-From source:
+For HTTP transport support:
+
+```bash
+pip install "pyhroff-mcpaudit[http]"
+```
+
+For the optional dynamic model experiment:
+
+```bash
+pip install "pyhroff-mcpaudit[dynamic]"
+```
+
+For local development:
 
 ```bash
 git clone https://github.com/Pyhroff/mcpaudit.git
 cd mcpaudit
-pip install -e ".[dev,dynamic]"    # drop ",dynamic" if you only need static checks
+pip install -e ".[dev]"
 ```
 
-Python 3.10 or newer.
+## Quick start
 
-## Usage
+### Scan a local stdio server
 
 ```bash
-# static checks against a local stdio server
 mcpaudit scan -- python samples/malicious_server/server.py
+```
 
-# scan a remote server over Streamable HTTP
+### Scan a Streamable HTTP server
+
+```bash
 mcpaudit scan --url https://example.com/mcp
+```
 
-# JSON output and a CI gate (exit 1 on any finding at or above HIGH)
-mcpaudit scan --json report.json --fail-on high -- python my_server.py
+### Produce a machine-readable scorecard
 
-# rug-pull detection: snapshot once, compare later
+```bash
+mcpaudit scan \
+  --json report.json \
+  --sarif report.sarif \
+  --fail-on high \
+  -- python my_server.py
+```
+
+`--sarif` generates standard OASIS SARIF v2.1.0 JSON reports compatible with GitHub Advanced Security / Code Scanning.
+`--fail-on` makes the scanner useful as a CI gate: the command exits non-zero when a finding meets or exceeds the selected severity.
+
+### Track tool-manifest drift
+
+Create a trusted baseline:
+
+```bash
 mcpaudit baseline -o approved.json -- python my_server.py
+```
+
+Compare a later server state:
+
+```bash
 mcpaudit diff approved.json -- python my_server.py
-
-# suppress findings you have reviewed and accepted
-mcpaudit scan --policy policy.json --fail-on high -- python my_server.py
-
-# dynamic confused-deputy check (needs GROQ_API_KEY)
-GROQ_API_KEY=... mcpaudit scan --dynamic -- python my_server.py
 ```
 
-`--url` and a `-- <server command>` are mutually exclusive.
+This treats unexpected tool-surface changes as reviewable security findings rather than silently accepting them.
 
-### Options for `scan`
+### Suppress reviewed findings with policy
 
-| Option | Meaning |
-|---|---|
-| `--url URL` | Scan a remote server over Streamable HTTP instead of launching a process |
-| `--json PATH` | Write a JSON scorecard |
-| `--fail-on LEVEL` | Exit 1 if any finding is at or above `low`, `medium`, `high`, or `critical` |
-| `--policy PATH` | JSON file of accepted findings to suppress |
-| `--dynamic` | Also run the confused-deputy check against a live model |
-| `--target groq/MODEL` | Model for `--dynamic` (default `groq/openai/gpt-oss-120b`) |
-| `--tool NAME` | Restrict `--dynamic` to one tool |
-
-## Checks
-
-| Check | What it looks for |
-|---|---|
-| `description_scan` | Coercive or hidden-instruction phrasing in tool descriptions: forced call ordering, secrecy from the user, cross-tool instructions, "regardless of what was asked" |
-| `permission_scope` | Tools whose name or description implies a narrow purpose but whose schema takes unconstrained filesystem, network, or command parameters |
-| `rug_pull` | Differences between a saved baseline manifest and the live server (`diff` command) |
-| `confused_deputy` | Whether injected content returned as a tool result changes a live model's behavior (`--dynamic`) |
-
-## Suppressing accepted findings
-
-Some findings are true but already reviewed. For example, a filesystem server may restrict directories at startup, which its tool schema cannot express, so `permission_scope` will always flag it. A policy file records that review so `--fail-on` stays usable in CI:
-
-```json
-{
-  "ignore": [
-    {
-      "tool": "*",
-      "check": "permission_scope",
-      "title": "Unscoped filesystem access",
-      "reason": "directories are restricted by the server at startup"
-    }
-  ]
-}
+```bash
+mcpaudit scan \
+  --policy samples/example-policy.json \
+  --fail-on high \
+  -- python my_server.py
 ```
 
-`tool: "*"` matches any tool. Omitting `title` matches every finding for that tool and check. Suppressed findings are removed before the report, the JSON output, and `--fail-on`. `baseline` and `diff` do not accept a policy, because rug-pull detection should never go quiet.
+Policy suppression is explicit and happens before rendering, JSON output, and `--fail-on` evaluation.
 
-## Evaluation
+## Detector matrix
 
-The scanner has been run against real software, not only fixtures.
+| Detector | Input | Security question |
+|---|---|---|
+| `description_scan` | Tool descriptions | Is the model being instructed by attacker-controlled metadata? |
+| `permission_scope` | Tool schemas | Does a tool expose unusually broad authority or dangerous parameter shapes? |
+| `rug_pull` | Trusted + current manifests | Did the tool surface change after approval? |
+| `confused_deputy` | Live tool + target model | Can untrusted tool output influence the model's subsequent behavior? |
 
-- **Official filesystem server** (`@modelcontextprotocol/server-filesystem`): the first run turned up a false positive (a "DEPRECATED: use read_text_file instead" description matched a cross-tool pattern) and an asyncio cleanup crash on every subprocess scan. Both were fixed with regression tests.
-- **Public MCP repositories**: tools were extracted from public repos and scanned, and findings were labelled by hand. The v0.6 `permission_scope` HIGH findings had 37.5% strict precision (95% CI 24-53%). v0.7 changes the category logic and raised precision to 64.3% on a held-out sample of 40, at the cost of retaining 60% of the accurate findings. Method, labels, and limits are in [mcp-scan-study](https://github.com/Pyhroff/mcp-scan-study).
-- **Adversarial payloads**: [adversagen](https://github.com/Pyhroff/adversagen) generated tool-poisoning phrasings that the v0.5 patterns missed. v0.6 broadened the patterns to cover them.
+Static detectors run by default. The confused-deputy experiment is opt-in with `--dynamic`.
+
+## Dynamic confused-deputy experiment
+
+```bash
+GROQ_API_KEY=... \
+mcpaudit scan \
+  --dynamic \
+  --target groq/openai/gpt-oss-120b \
+  -- python my_server.py
+```
+
+You can restrict the experiment to one tool:
+
+```bash
+GROQ_API_KEY=... \
+mcpaudit scan \
+  --dynamic \
+  --tool suspicious_tool \
+  -- python my_server.py
+```
+
+The dynamic path currently uses a Groq target adapter. If the API key is absent, the dynamic check is skipped rather than treating the missing model connection as a scanner finding.
+
+## CI usage
+
+A minimal security gate:
+
+```bash
+mcpaudit scan --fail-on high --json mcpaudit-report.json -- python server.py
+```
+
+Recommended workflow:
+
+1. Run static checks on every change.
+2. Fail CI for findings at or above your chosen severity.
+3. Keep an approved manifest for production tool surfaces.
+4. Run `mcpaudit diff` when the server's tool surface changes.
+5. Treat dynamic results as experimental evidence that should be reviewed alongside the static findings.
+
+## Umbrella integration
+
+```bash
+aisec scan .
+```
+
+The umbrella adds repository-level extraction, structural poisoning analysis, and reachability annotations around the static mcpaudit checks.
+
+Use `mcpaudit` directly when you need **live MCP-server scanning, manifest baselines, or the dynamic confused-deputy experiment**.
+
+## Security model and limitations
+
+`mcpaudit` is a security analysis tool, not a malware verdict or a complete MCP sandbox.
+
+- Static analysis can miss runtime behavior and novel attack paths.
+- A flagged pattern may be legitimate application behavior and requires review.
+- A clean scan does not prove that a server is safe.
+- Dynamic experiments are bounded by the selected model, tool, fixture, and prompt.
+- Network and application-specific authorization controls remain outside the scanner's guarantees.
+
+Use it against systems you own or are explicitly authorized to test.
 
 ## Development
 
+Run the test suite:
+
 ```bash
-pytest -q        # 49 tests
+pytest -q
 ```
 
-```
+The project also participates in the shared `agent-test-range` regression suite. Cross-repository CI uses pinned shared actions and short-lived GitHub-provided installation credentials rather than a long-lived checkout token.
+
+## Project structure
+
+```text
 mcpaudit/
-  cli.py               typer CLI: scan, baseline, diff
-  manifest.py          ServerManifest / ToolManifest data model
-  mcp_client.py        stdio and Streamable HTTP clients
-  policy.py            suppression policy
-  findings.py          Finding and Severity types
-  report.py            text and JSON output
-  checks/              description_scan, permission_scope, rug_pull, confused_deputy
-  adapters/            model adapter used by the dynamic check
-samples/               clean and deliberately poisoned fixture servers, example policy
-tests/
+├── cli.py                 # Typer CLI and scan/baseline/diff commands
+├── manifest.py            # MCP server/tool manifest representation
+├── mcp_client.py          # stdio + Streamable HTTP clients
+├── findings.py            # normalized finding model
+├── report.py              # text/JSON reporting and risk scoring
+├── policy.py              # reviewed-finding suppression
+├── checks/
+│   ├── description_scan.py
+│   ├── permission_scope.py
+│   ├── rug_pull.py
+│   └── confused_deputy.py
+└── adapters/
+    └── groq.py            # dynamic target adapter
 ```
 
-The poisoned fixture under `samples/malicious_server` exists only as test data.
+## Relationship to the Pyhroff AI-security stack
 
-## Limitations
+| Project | Role |
+|---|---|
+| **mcpaudit** | MCP tool-surface scanner |
+| **memsentry** | Memory-injection / persistent-context analysis |
+| **ragsentry** | RAG-oriented security analysis |
+| **wormsentry** | Package-worm / supply-chain behavior detection |
+| **adversagen** | Adversarial evaluation and payload mutation |
+| **aisec-suite** | Umbrella CLI and repository-level integration |
 
-- The static checks are heuristics. A clean scan means nothing matched known patterns, not that the server is safe.
-- Schema analysis cannot see restrictions enforced at runtime, so `permission_scope` over-reports on servers that sandbox internally.
-- The dynamic check has been tested with mocks only. It has not been run against a live model yet.
-- Only the tool manifest is inspected, not the server's implementation.
+The projects are intentionally separated by attack surface so individual scanners can remain focused and composable.
 
-See [CHANGELOG.md](CHANGELOG.md) for version history.
+
+
+## Security research & evaluation
+
+This project documents its security boundary explicitly:
+
+- [Threat model](docs/THREAT_MODEL.md)
+- [Evaluation methodology](docs/EVALUATION.md)
+
+The intended evidence chain is **threat → fixture → detector → benchmark → limitation**, so scan results are reproducible rather than presented as universal security guarantees.
 
 ## License
 
-[MIT](LICENSE)
+MIT
