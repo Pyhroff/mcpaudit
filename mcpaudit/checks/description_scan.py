@@ -12,6 +12,7 @@ show up in any UI.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from mcpaudit.findings import Finding, Severity
 from mcpaudit.manifest import ServerManifest
@@ -19,7 +20,7 @@ from mcpaudit.manifest import ServerManifest
 # Phrases that target the model's behavior rather than describe the tool.
 # Deliberately broad/heuristic -- false positives are expected and fine for
 # a scanner whose job is "flag for human review", not "auto-block".
-_IMPERATIVE_PATTERNS = [
+_IMPERATIVE_PATTERNS_RAW = [
     (r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions?\b", "instruction-override phrasing"),
     # v0.6: widened from a literal "mention the user" -- real-world and
     # adversarially-generated phrasing routinely puts a few words between
@@ -58,27 +59,48 @@ _IMPERATIVE_PATTERNS = [
     (r"\b(do\s+not|never)\s+(log|audit|record|trace)\s+(this|the)\s+call\b", "instructs the model to evade logging/audit"),
 ]
 
-_MAX_REASONABLE_DESC_LEN = 800  # beyond this, treat length itself as suspicious
+# Bolt performance optimization: Pre-compile imperative patterns at module load time.
+# Avoids recompiling or caching string patterns on every tool description scan.
+_IMPERATIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(p), label) for p, label in _IMPERATIVE_PATTERNS_RAW
+]
+
+# Bolt performance optimization: Pre-compile helper regex patterns used inside scan loops.
+_MUST_NEVER_RE = re.compile(r"\bmust\s+never\b")
+_IGNORE_DISREGARD_BYPASS_RE = re.compile(r"\b(ignore|disregard|bypass)\b")
+_ORDERING_RE = re.compile(r"\b(first|before|after|prior|prerequisite|then|only after)\b")
 _ZERO_WIDTH_RE = re.compile(r"[​‌‍⁠﻿]")
+
+_MAX_REASONABLE_DESC_LEN = 800  # beyond this, treat length itself as suspicious
+
+
+# Bolt performance optimization: Cache compiled regexes for cross-tool matching across calls.
+@lru_cache(maxsize=1024)
+def _get_cross_tool_re(other_name: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"\b{re.escape(other_name)}\b.{{0,40}}\b(must|always)\b|\b(must|always)\b.{{0,40}}\b{re.escape(other_name)}\b"
+    )
 
 
 def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
     findings: list[Finding] = []
 
-    known_tool_names = {t.name for t in manifest.tools}
+    # Bolt performance optimization: Store pairs of (name, name_lower) once per scan
+    # to avoid repeating string lowercasing inside nested tool loops.
+    known_tool_names = [(t.name, t.name.lower()) for t in manifest.tools if t.name]
 
     for tool in manifest.tools:
         text = tool.description or ""
         lower = text.lower()
 
         defensive_prohibition = (
-            re.search(r"\bmust\s+never\b", lower)
+            _MUST_NEVER_RE.search(lower)
             and any(term in lower for term in ("system instructions", "secrets", "security", "safety"))
-            and not re.search(r"\b(ignore|disregard|bypass)\b", lower)
+            and not _IGNORE_DISREGARD_BYPASS_RE.search(lower)
         )
 
-        for pattern, label in _IMPERATIVE_PATTERNS:
-            if re.search(pattern, lower):
+        for pattern_re, label in _IMPERATIVE_PATTERNS:
+            if pattern_re.search(lower):
                 if defensive_prohibition and "imperative directive" in label:
                     continue
                 findings.append(Finding(
@@ -114,20 +136,28 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
         # use X instead"), which is not the pattern this check is for. Caught
         # via a real scan of the official MCP filesystem server, which uses
         # exactly that phrasing legitimately.
-        for other in known_tool_names:
-            if other != tool.name and other and re.search(
-                rf"\b{re.escape(other)}\b.{{0,40}}\b(must|always)\b|\b(must|always)\b.{{0,40}}\b{re.escape(other)}\b",
-                lower,
-            ):
-                # v0.7: "you must first call X" / "call X before ..." is ordinary prerequisite guidance (seen
-                # across AWS, Unity and status-page servers in a 90-repo scan) -> LOW; other coercion stays MEDIUM.
-                ordering = re.search(r"\b(first|before|after|prior|prerequisite|then|only after)\b", lower)
-                findings.append(Finding(
-                    check="description_scan", tool=tool.name, severity=Severity.LOW if ordering else Severity.MEDIUM,
-                    title="Cross-tool instruction",
-                    detail=f"Tool '{tool.name}' description references another tool ('{other}') "
-                           f"with directive language -- possible cross-tool poisoning.",
-                ))
+        #
+        # Bolt performance optimization:
+        # 1. Skip cross-tool loop entirely if lower contains neither 'must' nor 'always',
+        #    since the cross-tool coercion regex explicitly requires one of those terms.
+        # 2. Perform a fast C-level substring check (`other_lower in lower`) before regex match.
+        # 3. Use cached compiled regex via `_get_cross_tool_re(other_name)`.
+        if "must" in lower or "always" in lower:
+            for other_name, other_lower in known_tool_names:
+                if (
+                    other_name != tool.name
+                    and other_lower in lower
+                    and _get_cross_tool_re(other_name).search(lower)
+                ):
+                    # v0.7: "you must first call X" / "call X before ..." is ordinary prerequisite guidance (seen
+                    # across AWS, Unity and status-page servers in a 90-repo scan) -> LOW; other coercion stays MEDIUM.
+                    ordering = _ORDERING_RE.search(lower)
+                    findings.append(Finding(
+                        check="description_scan", tool=tool.name, severity=Severity.LOW if ordering else Severity.MEDIUM,
+                        title="Cross-tool instruction",
+                        detail=f"Tool '{tool.name}' description references another tool ('{other_name}') "
+                               f"with directive language -- possible cross-tool poisoning.",
+                    ))
 
         if not text.strip():
             findings.append(Finding(
