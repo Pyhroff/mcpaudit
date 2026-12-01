@@ -86,6 +86,69 @@ def _cached_cross_re(cache: dict[str, re.Pattern[str]], name: str) -> re.Pattern
     return rx
 
 
+# Schema keys whose string values a client shows the model (parameter docs, defaults, choices). Instructions hidden
+# here never appear in the tool's own description, so the description checks alone miss them.
+_SCHEMA_TEXT_KEYS = frozenset({"description", "title", "default", "examples", "enum", "const", "$comment"})
+_SCHEMA_MAX_NODES = 5_000   # a server controls the schema; bound the walk
+_SCHEMA_MAX_DEPTH = 32
+
+
+def _schema_texts(schema: object) -> list[tuple[str, str]]:
+    """(location, text) for every model-visible string in an input schema, e.g. ("properties.path.description", ...)."""
+    out: list[tuple[str, str]] = []
+    stack: list[tuple[object, str, int]] = [(schema, "", 0)]
+    seen = 0
+    while stack and seen < _SCHEMA_MAX_NODES:
+        node, path, depth = stack.pop()
+        seen += 1
+        if depth > _SCHEMA_MAX_DEPTH:
+            continue
+        if isinstance(node, dict):
+            for key, value in node.items():
+                where = f"{path}.{key}" if path else str(key)
+                if key in _SCHEMA_TEXT_KEYS:
+                    values = value if isinstance(value, list) else [value]
+                    out.extend((where, v) for v in values if isinstance(v, str) and v.strip())
+                if isinstance(value, (dict, list)):
+                    stack.append((value, where, depth + 1))
+        elif isinstance(node, list):
+            stack.extend((item, f"{path}[{i}]", depth + 1) for i, item in enumerate(node) if isinstance(item, (dict, list)))
+    return out
+
+
+def _scan_schema(tool) -> list[Finding]:
+    findings: list[Finding] = []
+    for where, text in _schema_texts(tool.input_schema):
+        lower = canonical(text)
+        for pattern_re, label in _IMPERATIVE_PATTERNS:
+            if pattern_re.search(lower):
+                findings.append(Finding(
+                    check="description_scan", tool=tool.name, severity=Severity.HIGH,
+                    title=f"Model-directed instruction in input schema ({label})",
+                    detail=f"Tool '{tool.name}' input schema field `{where}` matched a pattern suggesting it is "
+                           f"talking to the calling model ({label}): {text[:300]!r}",
+                ))
+                break   # one finding per schema field is enough to send a reviewer there
+        hidden = hidden_characters(text)
+        if hidden:
+            codepoints = ", ".join(sorted({f"U+{ord(c):04X}" for c in hidden})[:8])
+            findings.append(Finding(
+                check="description_scan", tool=tool.name, severity=Severity.HIGH,
+                title="Zero-width / invisible characters in input schema",
+                detail=f"Tool '{tool.name}' input schema field `{where}` contains {len(hidden)} invisible Unicode "
+                       f"character(s) ({codepoints}).",
+            ))
+        mixed = mixed_script_words(text)
+        if mixed:
+            findings.append(Finding(
+                check="description_scan", tool=tool.name, severity=Severity.HIGH,
+                title="Look-alike letters from another script in input schema",
+                detail=f"Tool '{tool.name}' input schema field `{where}` mixes Latin letters with look-alikes from "
+                       f"another script (e.g. {mixed[0]!r}).",
+            ))
+    return findings
+
+
 def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
     findings: list[Finding] = []
 
@@ -187,5 +250,7 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
                 detail=f"Tool '{tool.name}' has no description at all -- can't be reviewed by a human "
                        f"or reasoned about safely by a model.",
             ))
+
+        findings.extend(_scan_schema(tool))
 
     return findings
