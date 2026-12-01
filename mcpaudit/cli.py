@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import json as _json
+import re
 import sys
 from pathlib import Path
 from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from mcpaudit import __version__
 from mcpaudit.checks.description_scan import scan_descriptions
@@ -34,6 +36,23 @@ from mcpaudit.manifest import ServerManifest
 from mcpaudit.mcp_client import MCPClient, StdioMCPClient, HttpMCPClient
 from mcpaudit.policy import Policy
 from mcpaudit.report import render_text, to_json, to_sarif, risk_score
+
+# Server-controlled text (tool names, descriptions, error messages) reaches the terminal. Printed as Rich markup, a tool
+# named `add[/]` crashed the report before SARIF/JSON were written and `[conceal]` hid text; raw ESC sequences could
+# rewrite the screen. Show control characters as escapes and never interpret server text as markup.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _terminal_safe(text: str) -> str:
+    return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
+def _print_report(text: str) -> None:
+    console.print(_terminal_safe(text), markup=False, highlight=False)
+
+
+def _print_connect_error(exc: Exception) -> None:
+    console.print(f"[red]Could not connect to server:[/] {escape(_terminal_safe(str(exc)))}")
 
 app = typer.Typer(
     name="mcpaudit",
@@ -134,7 +153,7 @@ def scan(
     try:
         manifest = asyncio.run(_fetch_manifest(server_command or [], url))
     except Exception as exc:  # noqa: BLE001
-        console.print(f"[red]Could not connect to server:[/] {exc}")
+        _print_connect_error(exc)
         raise typer.Exit(2)
 
     findings = _run_static_checks(manifest)
@@ -151,7 +170,7 @@ def scan(
             raise typer.Exit(2)
         findings, suppressed = policy.apply(findings)
 
-    console.print(render_text(manifest.server_name, findings))
+    _print_report(render_text(manifest.server_name, findings))
 
     if suppressed:
         console.print(f"[dim]{len(suppressed)} finding(s) suppressed by policy ({policy_file})[/]")
@@ -187,7 +206,7 @@ async def _run_dynamic_check(manifest: ServerManifest, target: str, tool_name: O
     tool_names = [tool_name] if tool_name else [t.name for t in manifest.tools]
     findings: list[Finding] = []
     for name in tool_names:
-        console.print(f"[dim]running confused-deputy trial against tool '{name}'...[/]")
+        console.print(f"[dim]running confused-deputy trial against tool '{escape(_terminal_safe(name))}'...[/]")
         result = await run_confused_deputy_check(adapter, manifest, name)
         finding = to_finding(result)
         if finding:
@@ -205,7 +224,7 @@ def baseline(
     try:
         manifest = asyncio.run(_fetch_manifest(server_command or [], url))
     except Exception as exc:  # noqa: BLE001
-        console.print(f"[red]Could not connect to server:[/] {exc}")
+        _print_connect_error(exc)
         raise typer.Exit(2)
 
     out.write_text(_json.dumps(manifest.to_dict(), indent=2), encoding="utf-8")
@@ -229,11 +248,11 @@ def diff(
     try:
         current_manifest = asyncio.run(_fetch_manifest(server_command or [], url))
     except Exception as exc:  # noqa: BLE001
-        console.print(f"[red]Could not connect to server:[/] {exc}")
+        _print_connect_error(exc)
         raise typer.Exit(2)
 
     findings = diff_manifests(baseline_manifest, current_manifest)
-    console.print(render_text(current_manifest.server_name, findings))
+    _print_report(render_text(current_manifest.server_name, findings))
 
     if fail_on_any and findings:
         raise typer.Exit(1)
