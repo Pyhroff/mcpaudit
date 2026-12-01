@@ -30,7 +30,7 @@ def test_finding_names_the_schema_field():
 
 
 def test_invisible_characters_in_a_parameter_description():
-    findings = _scan({"type": "object", "properties": {"a": {"description": "Number​ to add\U000E0041"}}})
+    findings = _scan({"type": "object", "properties": {"a": {"description": "Number\u200b to add\U000E0041"}}})
     assert any("invisible" in f.title.lower() for f in findings)
 
 

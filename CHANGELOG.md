@@ -2,6 +2,17 @@
 
 Notable changes by version.
 
+## Unreleased
+
+- **Security: a server could hide a poisoned tool from the scan.** Three ways, each producing "No findings" or a failed connection:
+  - `tools/list` pagination was ignored, so tools on page 2+ were never scanned. Both transports now follow `nextCursor`; a repeated cursor or more than 1000 pages is an error, not a partial manifest.
+  - Over HTTP, the first SSE `data:` event was taken as the response, so a notification sent first produced an empty manifest. SSE events are now parsed properly and the response must carry the request's id.
+  - stdio could not read a `tools/list` line over 64 KiB (asyncio's default). The limit is 16 MiB.
+- **Security: instructions in the input schema were not scanned.** Parameter descriptions, nested properties, defaults, enum/const and examples are now checked with the same instruction, invisible-character and look-alike rules; findings name the schema field. No new findings on the 135-repo study corpus (8,106 tools).
+- **Security: server text was printed as Rich markup.** A tool named `add[/]` crashed the report before SARIF/JSON were written, `[conceal]` hid text, and raw escape sequences reached the terminal. The report is now printed as plain text with control characters escaped.
+- **rug_pull** also diffs tool `annotations` (flagging hints that make a tool look safer, e.g. `readOnlyHint`), `title` and `outputSchema`. Baselines saved by earlier versions are not compared on these fields.
+- stdio: JSON lines that are not objects are skipped instead of crashing the reader, and each request has a 60 s overall deadline.
+
 ## v0.9.1
 
 - **Security fix: instructions hidden in Unicode tag characters were invisible to description_scan.** Tag characters (U+E0020-U+E007E, "ASCII smuggling") render as nothing but are read by models, and `canonical()` deleted them as format characters, so a description carrying a complete hidden instruction produced no finding at all. They are now decoded to the ASCII they mirror before the rules run, and reported as invisible characters.

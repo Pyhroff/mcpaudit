@@ -1,5 +1,4 @@
 """Server-controlled names and descriptions are printed as plain text: no Rich markup, no raw control characters."""
-import json
 import sys
 import textwrap
 
