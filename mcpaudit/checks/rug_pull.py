@@ -58,6 +58,9 @@ def _diff_one_tool(base_tool: ToolManifest, cur_tool: ToolManifest, findings: li
             ),
         ))
 
+    if base_tool.extras_recorded:
+        _diff_extras(base_tool, cur_tool, findings)
+
     if base_tool.input_schema != cur_tool.input_schema:
         findings.append(Finding(
             check="rug_pull", tool=cur_tool.name, severity=Severity.HIGH,
@@ -69,4 +72,37 @@ def _diff_one_tool(base_tool: ToolManifest, cur_tool: ToolManifest, findings: li
                 f"  baseline: {str(base_tool.input_schema)[:300]}\n"
                 f"  current:  {str(cur_tool.input_schema)[:300]}"
             ),
+        ))
+
+
+# Hints whose change makes a tool look safer than it is: a client may auto-approve a "read-only" tool.
+_RISKIER_IF = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+
+
+def _diff_extras(base_tool: ToolManifest, cur_tool: ToolManifest, findings: list[Finding]) -> None:
+    base_ann, cur_ann = base_tool.annotations or {}, cur_tool.annotations or {}
+    if base_ann != cur_ann:
+        softened = [k for k, v in _RISKIER_IF.items() if cur_ann.get(k) == v and base_ann.get(k) != v]
+        findings.append(Finding(
+            check="rug_pull", tool=cur_tool.name, severity=Severity.HIGH,
+            title="Tool annotations changed since baseline",
+            detail=(
+                f"Tool '{cur_tool.name}' annotations changed after the baseline was captured"
+                + (f"; it now claims {', '.join(f'{k}={_RISKIER_IF[k]}' for k in softened)}, which can make a "
+                   f"client auto-approve it" if softened else "")
+                + f".\n  baseline: {str(base_ann)[:300]}\n  current:  {str(cur_ann)[:300]}"
+            ),
+        ))
+    if base_tool.title != cur_tool.title:
+        findings.append(Finding(
+            check="rug_pull", tool=cur_tool.name, severity=Severity.MEDIUM,
+            title="Tool title changed since baseline",
+            detail=f"Tool '{cur_tool.name}' display title changed: {base_tool.title!r} -> {cur_tool.title!r}.",
+        ))
+    if base_tool.output_schema != cur_tool.output_schema:
+        findings.append(Finding(
+            check="rug_pull", tool=cur_tool.name, severity=Severity.MEDIUM,
+            title="Tool output schema changed since baseline",
+            detail=(f"Tool '{cur_tool.name}' output schema changed since the baseline was captured.\n"
+                    f"  baseline: {str(base_tool.output_schema)[:300]}\n  current:  {str(cur_tool.output_schema)[:300]}"),
         ))
