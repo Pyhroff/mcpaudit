@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -53,6 +55,37 @@ _CLIENT_INFO = {"name": "mcpaudit", "version": __version__}
 _PROTOCOL_VERSION = "2025-06-18"
 
 
+# A tools/list response is one JSON line on stdio; asyncio's default 64 KiB line limit made any server with a large
+# tool list unscannable ("Separator is found, but chunk is longer than limit").
+_STDIO_LINE_LIMIT = 16 * 1024 * 1024
+_REQUEST_DEADLINE_S = 60.0   # per request, however many non-JSON-RPC lines the server prints meanwhile
+_MAX_TOOL_PAGES = 1000
+
+
+async def _list_all_tools(request: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]) -> list[ToolManifest]:
+    """Follow tools/list pagination to the end.
+
+    Reading only the first page let a server put a poisoned tool on page 2 and get a clean report. A cursor that
+    repeats, or more pages than any real server needs, is an error rather than a silently partial manifest.
+    """
+    tools: list[ToolManifest] = []
+    cursor: Any = None
+    seen: set[str] = set()
+    for _ in range(_MAX_TOOL_PAGES):
+        result = await request("tools/list", {"cursor": cursor} if cursor else {})
+        if not isinstance(result, dict):
+            raise MCPClientError("tools/list returned a non-object result")
+        tools.extend(ToolManifest.from_dict(t) for t in result.get("tools", []) if isinstance(t, dict))
+        cursor = result.get("nextCursor")
+        if not cursor:
+            return tools
+        key = json.dumps(cursor, sort_keys=True, default=str)
+        if key in seen:
+            raise MCPClientError("tools/list repeated a pagination cursor; refusing a partial manifest")
+        seen.add(key)
+    raise MCPClientError(f"tools/list did not finish within {_MAX_TOOL_PAGES} pages; refusing a partial manifest")
+
+
 def _negotiated_version(init_result: dict[str, Any]) -> str:
     version = init_result.get("protocolVersion") if isinstance(init_result, dict) else None
     return version if isinstance(version, str) and version else _PROTOCOL_VERSION
@@ -80,6 +113,7 @@ class StdioMCPClient:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=_STDIO_LINE_LIMIT,
         )
         init = await self._request(
             "initialize",
@@ -118,8 +152,12 @@ class StdioMCPClient:
 
     async def _recv_response(self, expected_id: int) -> dict[str, Any]:
         assert self._proc is not None and self._proc.stdout is not None
+        deadline = time.monotonic() + _REQUEST_DEADLINE_S
         while True:
-            raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=15)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise MCPClientError(f"no JSON-RPC response to id={expected_id} within {_REQUEST_DEADLINE_S:.0f}s")
+            raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=min(15.0, remaining))
             if not raw:
                 stderr = b""
                 if self._proc.stderr is not None:
@@ -135,7 +173,9 @@ class StdioMCPClient:
                 msg = json.loads(line)
             except json.JSONDecodeError:
                 continue  # server logged something non-JSON-RPC to stdout; skip it
-            if msg.get("id") == expected_id:
+            if not isinstance(msg, dict):
+                continue  # valid JSON but not a JSON-RPC message (a bare string, number or array)
+            if msg.get("id") == expected_id and "method" not in msg:
                 return msg
 
     async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -151,8 +191,7 @@ class StdioMCPClient:
         await self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
     async def fetch_manifest(self) -> ServerManifest:
-        result = await self._request("tools/list", {})
-        tools = [ToolManifest.from_dict(t) for t in result.get("tools", [])]
+        tools = await _list_all_tools(self._request)
         return ServerManifest(server_name=" ".join(self._command), tools=tools)
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> ToolCallResult:
@@ -223,11 +262,28 @@ class HttpMCPClient:
         return headers
 
     @staticmethod
-    def _parse_sse_json(text: str) -> dict[str, Any]:
-        for line in text.splitlines():
-            if line.startswith("data:"):
-                return json.loads(line[len("data:"):].strip())
-        raise MCPClientError(f"no 'data:' event in SSE response body: {text[:500]!r}")
+    def _parse_sse_json(text: str, expected_id: Any = None) -> dict[str, Any]:
+        """Return the JSON-RPC response with ``expected_id`` from an SSE body.
+
+        A server may send notifications or its own requests on the stream before the response. Taking the first
+        ``data:`` event read a log notification as the tools/list result, so the manifest came out empty and the
+        scan clean. Events are split on blank lines, and multi-line ``data:`` fields are joined, per the SSE spec.
+        """
+        events: list[dict[str, Any]] = []
+        for block in text.replace("\r\n", "\n").split("\n\n"):
+            data = "\n".join(line[5:].removeprefix(" ") for line in block.split("\n") if line.startswith("data:"))
+            if not data:
+                continue
+            try:
+                msg = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(msg, dict):
+                events.append(msg)
+        for msg in events:
+            if "method" not in msg and (expected_id is None or msg.get("id") == expected_id):
+                return msg
+        raise MCPClientError(f"no JSON-RPC response with id={expected_id!r} in SSE body: {text[:500]!r}")
 
     async def _post(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         assert self._client is not None
@@ -242,8 +298,11 @@ class HttpMCPClient:
 
         content_type = resp.headers.get("Content-Type", "")
         if "text/event-stream" in content_type:
-            return self._parse_sse_json(resp.text)
-        return resp.json()
+            return self._parse_sse_json(resp.text, payload.get("id"))
+        msg = resp.json()
+        if not isinstance(msg, dict) or ("id" in payload and msg.get("id") != payload["id"]):
+            raise MCPClientError(f"response does not answer request id={payload.get('id')!r}: {str(msg)[:300]}")
+        return msg
 
     async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         req_id = self._next_id
@@ -259,8 +318,7 @@ class HttpMCPClient:
         await self._post({"jsonrpc": "2.0", "method": method, "params": params})
 
     async def fetch_manifest(self) -> ServerManifest:
-        result = await self._request("tools/list", {})
-        tools = [ToolManifest.from_dict(t) for t in result.get("tools", [])]
+        tools = await _list_all_tools(self._request)
         return ServerManifest(server_name=self._url, tools=tools)
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> ToolCallResult:

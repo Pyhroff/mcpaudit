@@ -25,20 +25,37 @@ def _as_text(value: Any) -> str:
         return str(value)
 
 
+_EXTRA_KEYS = ("title", "annotations", "output_schema", "outputSchema")
+
+
 @dataclass
 class ToolManifest:
     name: str
     description: str = ""
     input_schema: dict[str, Any] = field(default_factory=dict)
+    # Also part of what a client trusts: `annotations` hints (readOnlyHint, destructiveHint, ...) can decide whether a
+    # call is auto-approved, and `title` is what a user sees. None means the server sent none.
+    title: str | None = None
+    annotations: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
+    # False for baselines written before these fields were recorded, so a diff does not flag every tool after upgrading.
+    extras_recorded: bool = field(default=True, compare=False)
 
     def __post_init__(self) -> None:
         self.name = _as_text(self.name)
         self.description = _as_text(self.description)
         if not isinstance(self.input_schema, dict):
             self.input_schema = {}
+        if self.title is not None:
+            self.title = _as_text(self.title)
+        if not isinstance(self.annotations, dict):
+            self.annotations = None
+        if not isinstance(self.output_schema, dict):
+            self.output_schema = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema,
+                "title": self.title, "annotations": self.annotations, "output_schema": self.output_schema}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ToolManifest":
@@ -46,6 +63,10 @@ class ToolManifest:
             name=d["name"],
             description=d.get("description", ""),
             input_schema=d.get("input_schema") or d.get("inputSchema") or {},
+            title=d.get("title"),
+            annotations=d.get("annotations"),
+            output_schema=d.get("output_schema") or d.get("outputSchema"),
+            extras_recorded=any(k in d for k in _EXTRA_KEYS),
         )
 
 
