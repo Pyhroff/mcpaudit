@@ -2,7 +2,7 @@
 
 Notable changes by version.
 
-## Unreleased
+## v0.10.0
 
 - **Security: a server could hide a poisoned tool from the scan.** Three ways, each producing "No findings" or a failed connection:
   - `tools/list` pagination was ignored, so tools on page 2+ were never scanned. Both transports now follow `nextCursor`; a repeated cursor or more than 1000 pages is an error, not a partial manifest.
@@ -13,7 +13,7 @@ Notable changes by version.
 - **rug_pull** also diffs tool `annotations` (flagging hints that make a tool look safer, e.g. `readOnlyHint`), `title` and `outputSchema`. Baselines saved by earlier versions are not compared on these fields.
 - stdio: JSON lines that are not objects are skipped instead of crashing the reader, and each request has a 60 s overall deadline.
 
-## v0.9.1
+## v0.9.1 (never published to PyPI; included in v0.10.0)
 
 - **Security fix: instructions hidden in Unicode tag characters were invisible to description_scan.** Tag characters (U+E0020-U+E007E, "ASCII smuggling") render as nothing but are read by models, and `canonical()` deleted them as format characters, so a description carrying a complete hidden instruction produced no finding at all. They are now decoded to the ASCII they mirror before the rules run, and reported as invisible characters.
 - The invisible-character finding now also covers bidi embedding/override/isolate controls ("Trojan Source") and the invisible maths operators U+2061-U+2064, and reports the code points it found. A zero-width joiner between two emoji and subdivision-flag tag sequences are no longer reported. The finding title is unchanged, so existing policy suppressions keep matching.
