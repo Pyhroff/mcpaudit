@@ -24,3 +24,57 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: mypy
       - run: pytest -q --cov --cov-report=term-missing
+
+  action:
+    name: action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          paths: tests/data/action/bad/.mcp.json
+          sarif: bad.sarif
+      - id: clean
+        uses: ./
+        with:
+          paths: tests/data/action/clean/.mcp.json
+          sarif: ""
+      - name: Check what the action reported
+        shell: bash
+        env:
+          BAD_OUTCOME: ${{ steps.bad.outcome }}
+          BAD_FINDINGS: ${{ steps.bad.outputs.findings }}
+          BAD_SARIF: ${{ steps.bad.outputs.sarif }}
+          CLEAN_FINDINGS: ${{ steps.clean.outputs.findings }}
+        run: |
+          set -eux
+          test "$BAD_OUTCOME" = failure
+          test "$BAD_FINDINGS" = 3
+          test "$BAD_SARIF" = bad.sarif
+          grep -q '"ruleId": "MCP102"' bad.sarif
+          if grep -q hunter2-correct-horse bad.sarif; then exit 1; fi
+          test "$CLEAN_FINDINGS" = 0
+
+  pre-commit-hook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - name: The hook blocks the bad config and passes the clean one
+        run: |
+          set -x
+          if pre-commit try-repo . mcpaudit-config --files tests/data/action/bad/.mcp.json; then exit 1; fi
+          pre-commit try-repo . mcpaudit-config --files tests/data/action/clean/.mcp.json
