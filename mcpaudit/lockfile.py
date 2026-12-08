@@ -15,14 +15,13 @@ import hashlib
 import json
 import os
 import re
-import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from mcpaudit import __version__
 from mcpaudit.checks.rug_pull import diff_manifests
-from mcpaudit.config import ServerEntry, _basename, _known_token, _URL_CREDS, package_specs
+from mcpaudit.config import ServerEntry, _basename, _known_token, _URL_CREDS, package_specs, split_url
 from mcpaudit.findings import Finding, Severity
 from mcpaudit.manifest import ServerManifest
 
@@ -44,10 +43,18 @@ def _scrub(value: str) -> str:
     return value
 
 
+def _url_ident(url: str) -> str:
+    """scheme://host:port/path, without user info or query (where tokens go). Never raises on placeholders."""
+    parts = split_url(url)
+    if not parts:
+        return url.split("?")[0].split("#")[0]
+    scheme, host, port, path = parts
+    return f"{scheme}://{host}{f':{port}' if port else ''}{path}"
+
+
 def launch_hash(entry: ServerEntry) -> str:
     if entry.url:
-        u = urllib.parse.urlsplit(entry.url)
-        ident: dict[str, Any] = {"url": f"{u.scheme}://{u.hostname}{f':{u.port}' if u.port else ''}{u.path}"}
+        ident: dict[str, Any] = {"url": _url_ident(entry.url)}
     else:
         ident = {"command": _basename(entry.command or ""), "args": [_scrub(a) for a in entry.args]}
     return "sha256:" + hashlib.sha256(json.dumps(ident, sort_keys=True).encode()).hexdigest()
@@ -56,8 +63,7 @@ def launch_hash(entry: ServerEntry) -> str:
 def launch_label(entry: ServerEntry) -> str:
     """Short, secret-free description: the runner and the package, or the remote host and path."""
     if entry.url:
-        u = urllib.parse.urlsplit(entry.url)
-        return f"{u.scheme}://{u.hostname}{f':{u.port}' if u.port else ''}{u.path}"
+        return _url_ident(entry.url)
     runner = _basename(entry.command or "")
     specs = package_specs(entry)
     if specs:
