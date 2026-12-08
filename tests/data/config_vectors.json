@@ -1291,6 +1291,24 @@
           }
         }
       }
+    },
+    {
+      "name": "SOPS-encrypted values",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "DB_PASSWORD": "ENC[AES256_GCM,data:3q2+7w8Kx9Q=,iv:AAAAAAAAAAAAAAAAAAAAAA==,tag:BBBBBBBBBBBBBBBBBBBBBB==,type:str]",
+              "API_TOKEN": "ENC[AES256_GCM,data:Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA==,iv:CCCCCCCCCCCCCCCCCCCCCC==,tag:DDDDDDDDDDDDDDDDDDDDDD==,type:str]"
+            }
+          }
+        }
+      }
     }
   ]
 }

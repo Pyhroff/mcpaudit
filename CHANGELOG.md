@@ -2,6 +2,10 @@
 
 Notable changes by version.
 
+## v0.11.3
+
+- MCP102 no longer reports SOPS-encrypted values (`ENC[AES256_GCM,data:...,type:str]`) as plain-text credentials. They are encrypted by design. This was one of the four false positives left in the 0.11.2 hand-labelled sample.
+
 ## v0.11.2
 
 Precision fixes from hand-labelling a random sample of findings from the public config study. In that sample,
