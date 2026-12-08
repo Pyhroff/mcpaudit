@@ -24,9 +24,13 @@ MCP servers turn **tool names, descriptions, schemas, and tool output into model
 - **Rug pulls** — unexpected changes to a previously approved tool manifest.
 - **Confused-deputy behavior** — whether untrusted tool-returned content can influence model actions during a controlled dynamic experiment.
 
+It also checks the other half: **how your AI clients are configured to launch servers** (`mcpaudit config`), and keeps
+**a lockfile of what each server's tools said when you approved them** (`mcpaudit lock`), because npm has lockfiles
+and your agent's tools don't.
+
 It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
 
-> **Status:** Beta · Python 3.10+ · version 0.10.0
+> **Status:** Beta · Python 3.10+ · version 0.11.0
 
 ## Measured results
 
@@ -87,6 +91,112 @@ git clone https://github.com/Pyhroff/mcpaudit.git
 cd mcpaudit
 pip install -e ".[dev]"
 ```
+
+## Check your MCP config
+
+```bash
+mcpaudit config
+```
+
+With no arguments it finds and checks the MCP config of every client on the machine, plus project configs in the
+current folder: Claude Desktop, Claude Code (`~/.claude.json`, `.mcp.json`), Cursor, VS Code (`mcp.json` and
+`settings.json`), Cline, Windsurf, Antigravity and Gemini CLI. Pass files to check only those. It reads files only and
+starts nothing.
+
+To try it without installing anything, paste a config into [the browser version](https://pyhroff.github.io/mcp-check/).
+It runs this same checker in the page with Pyodide; the config is not uploaded.
+
+| Rule | Finds | Severity |
+|---|---|---|
+| MCP101 | Package or image without an exact version (`npx pkg`, `@latest`, `uvx pkg`, `docker run image`) | medium |
+| MCP102 | Credentials in plain text: known token formats, passwords in URLs, credential-named settings. Masked in all output. | high (critical inside a git repo) |
+| MCP103 | A whole drive (`/`, `C:\`) or your home folder passed to a server | high / medium |
+| MCP104 | A remote server over plain `http://` | high |
+| MCP105 | A package name one or two characters from an official MCP server, or an unofficial copy of one | high |
+| MCP106 | A command that downloads a script and pipes it into a shell | high |
+| MCP107 | Container options that hand over the host: `--privileged`, the Docker socket, host network, root or home mounts | high |
+| MCP108 | Tools approved without asking (`trust`, `autoApprove`, `alwaysAllow`) | medium / low |
+
+Pin every unpinned package to its current release (npm and PyPI), keeping the file's comments and a `.bak` copy:
+
+```bash
+mcpaudit config --pin          # show what would change
+mcpaudit config --pin --write  # write it
+```
+
+### In GitHub Actions
+
+The repository is also a GitHub Action. It checks every MCP config tracked in the repository (`.mcp.json`,
+`.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/settings.json`, `.gemini/settings.json`, `claude_desktop_config.json`,
+`mcp_config.json`, `cline_mcp_settings.json`), shows each finding on its file and line in the pull request, writes a
+summary table to the job page, and fails the step at `high` or above:
+
+```yaml
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  mcp-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Pyhroff/mcpaudit@v0.11.0   # or pin the release's full commit SHA
+```
+
+Inputs: `paths` (files to check, one per line; default: the tracked configs above), `fail-on` (`low`, `medium`,
+`high`, `critical` or `none`; default `high`), `annotations` (default `true`), `sarif` (default
+`mcpaudit-config.sarif`) and `lock` (below). Outputs: `findings` (count) and `sarif` (path). The action installs mcpaudit
+from its own checkout into a private virtual environment, so the code that runs is the code at the ref you pinned.
+
+To list findings in the repository's Security tab, upload the SARIF after it (needs `security-events: write`):
+
+```yaml
+      - uses: Pyhroff/mcpaudit@v0.11.0
+        with:
+          fail-on: none
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: mcpaudit-config.sarif
+```
+
+To also fail when a server's tools change, commit an `mcp.lock.json` made with `mcpaudit lock` and pass
+`lock: mcp.lock.json`. This starts each configured server in the job, so it suits a scheduled workflow over a config
+you already run; servers that need secrets are skipped unless the job provides them as environment variables.
+
+Outside GitHub, the same check is one command: `mcpaudit config .mcp.json --fail-on high --sarif mcp-config.sarif`
+(`--markdown FILE` appends the summary table, `--annotations` prints GitHub workflow annotations).
+
+### As a pre-commit hook
+
+Stop a token or an unpinned package from being committed in the first place:
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/Pyhroff/mcpaudit
+    rev: v0.11.0
+    hooks:
+      - id: mcpaudit-config
+        # args: [--fail-on, medium]   # also block unpinned packages and home-folder access
+```
+
+The hook runs on the same config file names as the action and fails on `high` findings or above.
+
+## Lock your MCP servers
+
+A client loads whatever tool descriptions a server sends at startup. An unpinned or remote server can change them
+between two sessions, and nothing asks you to review the new text. `mcpaudit lock` records them:
+
+```bash
+mcpaudit lock            # start each configured server, save its tools to mcp.lock.json
+mcpaudit lock --check    # later: what changed? exit 1 if anything did
+```
+
+`--check` reports servers added since the lock, launch commands that changed, and every tool change with the rug-pull
+rules (a changed description is CRITICAL, a new tool HIGH). The lockfile stores tool manifests and a hash of each launch
+command, never arguments, environment values or headers, so it can be committed next to a project config. `lock`
+starts servers the way your client does, so run it only on configs you would run anyway. Servers whose settings need
+a value the client asks for at run time (`${input:...}`) are skipped.
 
 ## How a scan flows
 
@@ -253,8 +363,12 @@ The project also participates in the shared `agent-test-range` regression suite.
 ## Project structure
 
 ```text
+action.yml                 # GitHub Action (runs tools/github_action.sh)
+.pre-commit-hooks.yaml     # pre-commit hook: mcpaudit-config
 mcpaudit/
-├── cli.py                 # Typer CLI and scan/baseline/diff commands
+├── cli.py                 # Typer CLI: scan, baseline, diff, config, lock
+├── config.py              # client config discovery, config rules, --pin
+├── lockfile.py            # mcp.lock.json: record and check server manifests
 ├── manifest.py            # MCP server/tool manifest representation
 ├── mcp_client.py          # stdio + Streamable HTTP clients
 ├── findings.py            # normalized finding model

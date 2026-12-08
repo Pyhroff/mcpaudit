@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -94,11 +96,15 @@ def _negotiated_version(init_result: dict[str, Any]) -> str:
 class StdioMCPClient:
     """Spawns an MCP server as a subprocess and speaks JSON-RPC over its stdio."""
 
-    def __init__(self, command: list[str]) -> None:
+    def __init__(self, command: list[str], env: dict[str, str] | None = None, cwd: str | None = None) -> None:
         self._command = command
+        self._env = env  # added to (not replacing) this process's environment, as MCP clients do
+        self._cwd = cwd
         self._proc: asyncio.subprocess.Process | None = None
         self._next_id = 1
         self.protocol_version: str | None = None
+        self._stderr_tail = bytearray()
+        self._stderr_task: asyncio.Task[None] | None = None
 
     async def __aenter__(self) -> "StdioMCPClient":
         await self.start()
@@ -108,13 +114,21 @@ class StdioMCPClient:
         await self.close()
 
     async def start(self) -> None:
+        env = {**os.environ, **self._env} if self._env else None
+        # On Windows `npx` is npx.cmd, which create_subprocess_exec only finds by its full path.
+        exe = shutil.which(self._command[0], path=(env or os.environ).get("PATH")) or self._command[0]
         self._proc = await asyncio.create_subprocess_exec(
-            *self._command,
+            exe,
+            *self._command[1:],
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             limit=_STDIO_LINE_LIMIT,
+            env=env,
+            cwd=self._cwd,
         )
+        # Read stderr as it arrives. Left unread, a chatty server (npx install logs) fills the pipe and blocks.
+        self._stderr_task = asyncio.create_task(self._drain_stderr())
         init = await self._request(
             "initialize",
             {"protocolVersion": _PROTOCOL_VERSION, "capabilities": {}, "clientInfo": _CLIENT_INFO},
@@ -122,7 +136,23 @@ class StdioMCPClient:
         self.protocol_version = _negotiated_version(init)
         await self._notify("notifications/initialized", {})
 
+    async def _drain_stderr(self) -> None:
+        assert self._proc is not None and self._proc.stderr is not None
+        while chunk := await self._proc.stderr.read(65536):
+            self._stderr_tail += chunk
+            del self._stderr_tail[:-8192]  # keep the end, where the error usually is
+
+    async def _stderr_text(self) -> str:
+        if self._stderr_task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
+            except (asyncio.TimeoutError, Exception):  # noqa: BLE001 -- best effort for an error message
+                pass
+        return bytes(self._stderr_tail).decode("utf-8", "replace")
+
     async def close(self) -> None:
+        if self._stderr_task is not None and not self._stderr_task.done():
+            self._stderr_task.cancel()
         if self._proc is None:
             return
         try:
@@ -159,12 +189,10 @@ class StdioMCPClient:
                 raise MCPClientError(f"no JSON-RPC response to id={expected_id} within {_REQUEST_DEADLINE_S:.0f}s")
             raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=min(15.0, remaining))
             if not raw:
-                stderr = b""
-                if self._proc.stderr is not None:
-                    stderr = await self._proc.stderr.read()
+                stderr = await self._stderr_text()
                 raise MCPClientError(
                     f"MCP server closed stdout before responding to id={expected_id}. "
-                    f"stderr: {stderr.decode('utf-8', 'replace')[:2000]}"
+                    f"stderr: {stderr[-2000:]}"
                 )
             line = raw.decode("utf-8", "replace").strip()
             if not line:

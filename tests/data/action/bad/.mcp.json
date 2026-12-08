@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "db": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://admin:hunter2-correct-horse@db:5432/app"]
+    },
+    "remote": {
+      "type": "http",
+      "url": "http://mcp.example.com/mcp"
+    }
+  }
+}

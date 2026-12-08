@@ -1,0 +1,1070 @@
+{
+  "_about": "Shared test cases for `mcpaudit config` and the in-browser checker. Each case lists the exact set of rule IDs it must produce. Token-shaped values are assembled from the pieces below at test time, so no file in the repository contains a real-looking credential.",
+  "tokens": {
+    "GITHUB_TOKEN": [
+      "gh",
+      "p_",
+      "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+    ],
+    "OPENAI_KEY": [
+      "s",
+      "k-proj-",
+      "Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6"
+    ]
+  },
+  "cases": [
+    {
+      "name": "npx without a version",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-memory"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx with an exact version",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-memory@2025.8.4"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx @latest",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "@playwright/mcp@latest"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx version range",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "some-mcp@^1.2.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx --package pinned",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "--package",
+              "some-mcp@1.0.0",
+              "some-mcp-cli"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx --package= unpinned",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "--package=some-mcp",
+              "some-mcp-cli"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npm exec unpinned",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npm",
+            "args": [
+              "exec",
+              "-y",
+              "some-mcp"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "pnpm dlx pinned",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "pnpm",
+            "args": [
+              "dlx",
+              "some-mcp@3.1.4"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx.cmd on Windows",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "C:\\Program Files\\nodejs\\npx.cmd",
+            "args": [
+              "-y",
+              "some-mcp"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "whole command line in command",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx -y some-mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "uvx without a version",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uvx",
+            "args": [
+              "mcp-server-fetch"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "uvx pinned with @",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uvx",
+            "args": [
+              "mcp-server-fetch@2025.4.7"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "uvx --from pinned",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uvx",
+            "args": [
+              "--from",
+              "mcp-server-git==2025.1.14",
+              "mcp-server-git"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "uvx --from unpinned",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uvx",
+            "args": [
+              "--from",
+              "mcp-server-git",
+              "mcp-server-git"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "uv tool run unpinned",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uv",
+            "args": [
+              "tool",
+              "run",
+              "mcp-server-time"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "pipx run unpinned",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "pipx",
+            "args": [
+              "run",
+              "some-mcp"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "docker image without a tag",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "ghcr.io/acme/mcp"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "docker image :latest",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "-e",
+              "MODE=ro",
+              "acme/mcp:latest"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "docker image with a tag",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "acme/mcp:1.4"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "docker image by digest",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "acme/mcp@sha256:abababababababababababababababababababababababababababababababab"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "local script",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "/opt/servers/weather/index.js"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "npx local folder",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "./my-server"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "GitHub token in env",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-github@2025.4.8"
+            ],
+            "env": {
+              "GITHUB_PERSONAL_ACCESS_TOKEN": "{{GITHUB_TOKEN}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI key under an unrelated name",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "LLM": "{{OPENAI_KEY}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "generic key-shaped secret",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "WEATHER_API_KEY": "9f8e7d6c5b4a39281706f5e4"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "password by name",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "DB_PASSWORD": "hunter2!x"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "placeholders and env references",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "API_KEY": "${env:API_KEY}",
+              "TOKEN": "${input:token}",
+              "SECRET": "<your-secret-here>",
+              "PAT": "$GITHUB_PAT",
+              "OTHER_KEY": "%OTHER_KEY%",
+              "EMPTY_TOKEN": ""
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "settings that only sound secret",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "TOKENIZER": "cl100k_base",
+              "MAX_TOKENS": "4096",
+              "TOKEN_LIMIT": "100000",
+              "AUTHOR": "pyhroff123456",
+              "AUTH_MODE": "oauth-device-flow",
+              "SORT_KEY": "created_at_desc",
+              "KEYBOARD": "us-international-layout"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "password inside a database URL",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-postgres@0.6.2",
+              "postgresql://admin:S3cretPassw0rd@db.internal:5432/app"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "bearer token in a header",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "servers": {
+          "s": {
+            "type": "http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": {
+              "Authorization": "Bearer {{OPENAI_KEY}}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "header from an input prompt",
+      "expect": [],
+      "config": {
+        "servers": {
+          "s": {
+            "type": "http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": {
+              "Authorization": "Bearer ${input:api-token}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "key in the URL query",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "https://mcp.example.com/sse?api_key=Zx81ab92cd73ef64gh55"
+          }
+        }
+      }
+    },
+    {
+      "name": "docker -e with a token",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "-e",
+              "GITHUB_TOKEN={{GITHUB_TOKEN}}",
+              "acme/mcp:1.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "filesystem root",
+      "expect": [
+        "MCP103"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "/"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Windows drive root",
+      "expect": [
+        "MCP103"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "C:\\"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "home folder by token",
+      "expect": [
+        "MCP103"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "~"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "home folder by path",
+      "expect": [
+        "MCP103"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "/Users/alex/"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "project folder only",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "/Users/alex/code/project",
+              "C:\\work\\repo"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "remote over plain http",
+      "expect": [
+        "MCP104"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://mcp.example.net/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "Windsurf serverUrl over http",
+      "expect": [
+        "MCP104"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "serverUrl": "http://10.0.0.5:8080/sse"
+          }
+        }
+      }
+    },
+    {
+      "name": "local http server",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://localhost:3000/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "loopback IP",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://127.0.0.1:8765/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "https remote",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "https://mcp.example.net/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "misspelled scope",
+      "expect": [
+        "MCP105"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocal/server-filesystem@1.0.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "missing letter",
+      "expect": [
+        "MCP105"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@playwright/mpc@1.0.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unofficial copy of an official name",
+      "expect": [
+        "MCP105"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "modelcontextprotocol-server-filesystem@1.0.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "PyPI look-alike",
+      "expect": [
+        "MCP105"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "uvx",
+            "args": [
+              "mcp-server-fecth@1.0.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "official names are not look-alikes",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "a": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-github@2025.4.8"
+            ]
+          },
+          "b": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-gitlab@2025.4.25"
+            ]
+          },
+          "c": {
+            "command": "uvx",
+            "args": [
+              "mcp-server-git@2025.1.14"
+            ]
+          },
+          "d": {
+            "command": "uvx",
+            "args": [
+              "mcp-server-time@2025.8.4"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "curl piped into bash",
+      "expect": [
+        "MCP106"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "bash",
+            "args": [
+              "-c",
+              "curl -fsSL https://get.example.dev/mcp.sh | bash"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "PowerShell download and run",
+      "expect": [
+        "MCP106"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "powershell",
+            "args": [
+              "-Command",
+              "irm https://get.example.dev/mcp.ps1 | iex"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ordinary shell command",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "bash",
+            "args": [
+              "-c",
+              "cd /srv/mcp && ./run.sh"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "privileged container",
+      "expect": [
+        "MCP107"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "--privileged",
+              "acme/mcp:1.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Docker socket mount",
+      "expect": [
+        "MCP107"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "-v",
+              "/var/run/docker.sock:/var/run/docker.sock",
+              "acme/mcp:1.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "host network and root mount",
+      "expect": [
+        "MCP107"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--network=host",
+              "--mount",
+              "type=bind,source=/,target=/host",
+              "acme/mcp:1.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ordinary data volume",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "docker",
+            "args": [
+              "run",
+              "-i",
+              "--rm",
+              "-v",
+              "./data:/data:ro",
+              "acme/mcp:1.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini CLI trust",
+      "expect": [
+        "MCP108"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "trust": true
+          }
+        }
+      }
+    },
+    {
+      "name": "Cline autoApprove",
+      "expect": [
+        "MCP108"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "autoApprove": [
+              "read_file",
+              "write_file"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "empty autoApprove",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "autoApprove": []
+          }
+        }
+      }
+    },
+    {
+      "name": "Claude Code project servers",
+      "expect": [
+        "MCP101"
+      ],
+      "config": {
+        "projects": {
+          "/home/alex/app": {
+            "mcpServers": {
+              "s": {
+                "command": "npx",
+                "args": [
+                  "-y",
+                  "some-mcp"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "VS Code settings.json mcp.servers",
+      "expect": [
+        "MCP104"
+      ],
+      "config": {
+        "editor.fontSize": 13,
+        "mcp": {
+          "servers": {
+            "s": {
+              "type": "sse",
+              "url": "http://mcp.example.org/sse"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "JSONC with comments and trailing commas",
+      "expect": [
+        "MCP101"
+      ],
+      "text": "{\n  // workspace servers\n  \"servers\": {\n    /* fetch */\n    \"fetch\": {\"command\": \"uvx\", \"args\": [\"mcp-server-fetch\",],},\n    \"docs\": {\"type\": \"http\", \"url\": \"https://example.com//mcp\"},\n  },\n}\n"
+    },
+    {
+      "name": "not a config",
+      "expect": [],
+      "config": {
+        "name": "something else",
+        "version": 2
+      }
+    }
+  ]
+}

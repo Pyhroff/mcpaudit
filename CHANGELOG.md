@@ -2,6 +2,24 @@
 
 Notable changes by version.
 
+## v0.11.0
+
+- **New: `mcpaudit config` checks the MCP servers your AI clients load.** It finds the config files of Claude Desktop, Claude Code, Cursor, VS Code, Cline, Windsurf, Antigravity and Gemini CLI on Windows, macOS and Linux (plus project files such as `.mcp.json`), reads JSON-with-comments, and reports eight rules with file and line locations (text, JSON, SARIF, `--fail-on`):
+  - MCP101 unpinned package or image (`npx`, `bunx`, `pnpm dlx`, `npm exec`, `uvx`, `uv tool run`, `pipx run`, `docker`/`podman run`)
+  - MCP102 credential in plain text (known token formats, passwords in URLs, credential-named settings; CRITICAL inside a git repository). Values are always masked in output.
+  - MCP103 a whole drive or home folder passed to a server
+  - MCP104 a remote server over plain `http://`
+  - MCP105 a package name one or two characters from an official MCP server, or an unofficial copy of one
+  - MCP106 a command that downloads a script and pipes it into a shell
+  - MCP107 container options that hand over the host (`--privileged`, Docker socket, host network, root or home mounts)
+  - MCP108 tools approved without asking (`trust`, `autoApprove`, `alwaysAllow`)
+- **New: `mcpaudit config --pin [--write]`** looks up the current npm/PyPI release of each unpinned package and writes the exact version into the file, keeping comments and formatting and a `.bak` copy.
+- **New: `mcpaudit lock` / `mcpaudit lock --check`**, a lockfile for MCP servers. `lock` starts each configured server the way the client does and records its tool manifest in `mcp.lock.json` (no arguments, environment values or headers are stored). `--check` reports servers added since, launch commands that changed, and every rug-pull change to tools, with the same rules as `diff`.
+- **New: GitHub Action.** `uses: Pyhroff/mcpaudit@v0.11.0` checks every MCP config tracked in a repository, annotates each finding on its file and line, writes a summary table to the job page and a SARIF file, and fails at a chosen severity (default `high`). Optional `lock:` input runs `lock --check` in the job. Tested on Linux, Windows and macOS runners.
+- **New: pre-commit hook** `mcpaudit-config`, which blocks commits of MCP configs with `high` findings or above.
+- `mcpaudit config --markdown FILE` appends a Markdown summary (for `$GITHUB_STEP_SUMMARY`), and `--annotations` prints GitHub workflow annotations.
+- stdio client: takes the server's environment and working directory, finds `npx.cmd` and similar on Windows, and reads stderr as it arrives, so a server that logs a lot (an `npx` install) no longer blocks on a full pipe.
+
 ## v0.10.0
 
 - **Security: a server could hide a poisoned tool from the scan.** Three ways, each producing "No findings" or a failed connection:

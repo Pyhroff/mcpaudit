@@ -258,5 +258,181 @@ def diff(
         raise typer.Exit(1)
 
 
+@app.command("config")
+def config_cmd(
+    paths: list[Path] = typer.Argument(
+        None, help="Config files to check. Default: every known client config found on this machine, plus "
+                   "project configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json) in the current folder."),
+    json_out: Optional[Path] = typer.Option(None, "--json", help="Write a JSON report to this path"),
+    sarif_out: Optional[Path] = typer.Option(None, "--sarif", help="Write SARIF v2.1.0 (file and line locations)"),
+    markdown_out: Optional[Path] = typer.Option(None, "--markdown", help="Append a Markdown report to this path "
+                                                                          "(e.g. $GITHUB_STEP_SUMMARY)"),
+    annotations: bool = typer.Option(False, "--annotations", help="Print GitHub Actions annotations, so findings "
+                                                                  "show on the file in a pull request"),
+    fail_on: Optional[str] = typer.Option(
+        None, "--fail-on", help="Exit 1 if any finding at/above this severity (low|medium|high|critical)."),
+    pin: bool = typer.Option(False, "--pin", help="Look up the current release of each unpinned package (npm/PyPI) "
+                                                   "and show the pinned spelling. Needs network access."),
+    write: bool = typer.Option(False, "--write", help="With --pin: write the pinned versions into the files, "
+                                                       "keeping a .bak copy of each file changed."),
+):
+    """Check the MCP servers your AI clients load: unpinned packages, credentials in plain text, whole-drive
+    access, plain-HTTP remotes, look-alike package names, download-and-run commands, risky container options and
+    auto-approved tools. Reads files only; starts nothing."""
+    from mcpaudit import config as cfg
+
+    threshold = _parse_fail_on(fail_on)
+    if write and not pin:
+        raise typer.BadParameter("--write only applies together with --pin", param_hint="--write")
+
+    if paths:
+        missing = [p for p in paths if not p.is_file()]
+        if missing:
+            console.print(f"[red]No such file:[/] {escape(str(missing[0]))}")
+            raise typer.Exit(2)
+        targets = [(cfg.guess_client(p), p) for p in paths]
+    else:
+        targets = cfg.discover(cwd=Path.cwd())
+        if not targets:
+            console.print("No MCP client config found. Looked in:")
+            for client, p in cfg.known_config_paths(Path.home(), sys.platform, cwd=Path.cwd()):
+                console.print(f"  {escape(client)}: {escape(str(p))}", highlight=False)
+            console.print("Pass a file to check it: mcpaudit config path/to/mcp.json")
+            return
+
+    files = cfg.load_files(targets)
+    entries = [e for cf in files for e in cf.entries]
+
+    if pin:
+        _pin(cfg, files, entries, write)
+        return
+
+    findings = cfg.check_entries(entries)
+    _print_report(cfg.render_config_text(files, findings))
+    if json_out:
+        json_out.write_text(cfg.config_to_json(files, findings), encoding="utf-8")
+        console.print(f"\n[dim]JSON report written to {escape(str(json_out))}[/]")
+    if sarif_out:
+        sarif_out.write_text(cfg.config_to_sarif(findings), encoding="utf-8")
+        console.print(f"\n[dim]SARIF report written to {escape(str(sarif_out))}[/]")
+    if markdown_out:
+        with markdown_out.open("a", encoding="utf-8") as fh:
+            fh.write(cfg.config_to_markdown(files, findings))
+    if annotations:
+        for line in cfg.config_to_annotations(findings):
+            print(line, flush=True)  # plain stdout: the runner reads these lines verbatim
+    if any(cf.error for cf in files) and not entries:
+        raise typer.Exit(2)
+    if threshold is not None and any(_SEVERITY_ORDER.index(f.severity.value) >= threshold for f in findings):
+        raise typer.Exit(1)
+
+
+def _pin(cfg, files, entries, write: bool) -> None:  # type: ignore[no-untyped-def]
+    changes = cfg.plan_pins(entries)
+    if not changes:
+        _print_report("Every package and image in these configs is already pinned to an exact version.")
+        return
+    lines = []
+    for ch in changes:
+        target = ch.new if ch.new else f"not changed ({ch.note})"
+        lines.append(f"{ch.entry.client} / {ch.entry.name}: {ch.old} -> {target}")
+    _print_report("\n".join(lines))
+    if not write:
+        if any(ch.new for ch in changes):
+            console.print("\nRun again with --write to put these versions into the files.")
+        return
+    import shutil
+
+    for cf in files:
+        mine = [ch for ch in changes if ch.new and ch.entry.source == str(cf.path)]
+        if not mine:
+            continue
+        text = cf.path.read_text(encoding="utf-8")
+        new_text, count = cfg.apply_pins(text, mine)
+        if not count:
+            continue
+        backup = cf.path.with_name(cf.path.name + ".bak")
+        shutil.copy2(cf.path, backup)
+        cf.path.write_text(new_text, encoding="utf-8")
+        console.print(f"Pinned {count} package(s) in {escape(str(cf.path))} (backup: {escape(backup.name)}). "
+                      f"Restart {escape(cf.client if cf.client != 'MCP config' else 'the client')} to use them; "
+                      f"if it was open, check it did not overwrite the file on exit.", highlight=False)
+
+
+@app.command("lock")
+def lock_cmd(
+    paths: list[Path] = typer.Argument(None, help="Config files whose servers to lock. Default: the same files "
+                                                  "`mcpaudit config` finds."),
+    out: Path = typer.Option(Path("mcp.lock.json"), "--out", "-o", help="Lockfile to write or check."),
+    check: bool = typer.Option(False, "--check", help="Compare the live servers against the lockfile instead of "
+                                                      "writing it. Exit 1 on any change."),
+    only: list[str] = typer.Option(None, "--server", "-s", help="Only this server (repeatable)."),
+    timeout: float = typer.Option(120.0, "--timeout", help="Seconds to wait for each server's tool list."),
+):
+    """Record the tool list of every configured MCP server (or, with --check, report what changed since).
+    Starts each server the way your client does, so only run it on configs you would run anyway."""
+    from mcpaudit import config as cfg
+    from mcpaudit import lockfile as lf
+
+    if paths:
+        missing = [p for p in paths if not p.is_file()]
+        if missing:
+            console.print(f"[red]No such file:[/] {escape(str(missing[0]))}")
+            raise typer.Exit(2)
+        targets = [(cfg.guess_client(p), p) for p in paths]
+    else:
+        targets = cfg.discover(cwd=Path.cwd())
+    entries = [e for cf in cfg.load_files(targets) for e in cf.entries]
+    keyed = lf.unique_keys(entries)
+    if only:
+        keyed = {k: v for k, v in keyed.items() if k in only or v.name in only}
+    if not keyed:
+        console.print("No MCP servers to lock. Pass a config file, e.g. mcpaudit lock .mcp.json")
+        raise typer.Exit(2)
+
+    previous = None
+    if check or out.exists():
+        try:
+            previous = lf.Lockfile.load(out)
+        except lf.LockfileError as exc:
+            if check:
+                console.print(f"[red]{escape(str(exc))}[/]")
+                raise typer.Exit(2)
+
+    console.print(f"[dim]Starting {len(keyed)} server(s) to read their tool lists...[/]")
+    results = dict(zip(keyed, lf.fetch_all(list(keyed.values()), timeout=timeout)))
+    status_lines = []
+    for key, r in results.items():
+        if r.manifest is not None:
+            status_lines.append(f"  ok       {key}: {len(r.manifest.tools)} tool(s)")
+        elif r.skipped:
+            status_lines.append(f"  skipped  {key}: {r.skipped}")
+        else:
+            status_lines.append(f"  failed   {key}: {r.error}")
+    _print_report("\n".join(status_lines))
+    failed = [k for k, r in results.items() if r.error]
+
+    if not check:
+        lock = lf.build_lock(keyed, results, previous)
+        if only and previous:  # locking one server must not drop the others
+            lock.servers = {**previous.servers, **lock.servers}
+        out.write_text(lock.to_json(), encoding="utf-8")
+        console.print(f"\nLocked {len(lock.servers)} server(s) -> {escape(str(out))}. "
+                      f"Run `mcpaudit lock --check` later to see what changed.")
+        raise typer.Exit(2 if failed and not lock.servers else 0)
+
+    assert previous is not None
+    if only:
+        previous.servers = {k: v for k, v in previous.servers.items() if k in keyed}
+    findings = lf.check_lock(previous, keyed, results)
+    if findings:
+        _print_report("\n" + render_text(f"changes since {out}", findings))
+        raise typer.Exit(1)
+    console.print(f"\nNo changes since {escape(str(out))} was written.")
+    if failed:
+        console.print(f"[yellow]{len(failed)} server(s) could not be checked.[/]")
+        raise typer.Exit(2)
+
+
 if __name__ == "__main__":
     app()

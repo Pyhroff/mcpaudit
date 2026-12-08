@@ -1,0 +1,55 @@
+name: "mcpaudit: check MCP configs"
+description: "Check a repository's MCP server configs for unpinned packages, plain-text secrets, look-alike packages and risky options."
+author: Pyhroff
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  paths:
+    description: >
+      Config files to check, one per line. Default: every tracked .mcp.json, .cursor/mcp.json, .vscode/mcp.json,
+      .vscode/settings.json, .gemini/settings.json, claude_desktop_config.json, mcp_config.json and
+      cline_mcp_settings.json in the repository.
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail the step on a finding at or above this severity: low, medium, high, critical, or none."
+    required: false
+    default: high
+  sarif:
+    description: "Where to write a SARIF report, for github/codeql-action/upload-sarif. Empty to skip."
+    required: false
+    default: mcpaudit-config.sarif
+  annotations:
+    description: "Show each finding as an annotation on the file and line (true or false)."
+    required: false
+    default: "true"
+  lock:
+    description: >
+      Path to an mcp.lock.json made with `mcpaudit lock`. When set, the action also starts each configured server
+      and fails if its tools changed since the lock. Starting a server runs its command, so only use this on configs
+      you would run anyway. Empty (the default) skips it.
+    required: false
+    default: ""
+
+outputs:
+  findings:
+    description: "Number of config findings."
+    value: ${{ steps.run.outputs.findings }}
+  sarif:
+    description: "Path of the SARIF report, when one was written."
+    value: ${{ steps.run.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        MCPAUDIT_PATHS: ${{ inputs.paths }}
+        MCPAUDIT_FAIL_ON: ${{ inputs.fail-on }}
+        MCPAUDIT_SARIF: ${{ inputs.sarif }}
+        MCPAUDIT_ANNOTATIONS: ${{ inputs.annotations }}
+        MCPAUDIT_LOCK: ${{ inputs.lock }}
+      run: bash "$GITHUB_ACTION_PATH/tools/github_action.sh"
