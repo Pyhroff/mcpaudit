@@ -517,6 +517,7 @@ _PLACEHOLDER = re.compile(r"(?i)^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0
                           r"your|xxx|changeme|change_me|example|placeholder|replace|dummy|redacted|\*\*\*|^todo$")
 _URL_CREDS = re.compile(r"^[a-z][a-z0-9+.-]*://[^/\s:@]+:([^@\s/]+)@", re.IGNORECASE)
 _URL_SECRET_PARAM = re.compile(r"(?i)[?&](api[_-]?key|apikey|token|access[_-]?token|key|secret|auth)=([^&#\s]+)")
+_SOPS_VALUE = re.compile(r"^ENC\[[A-Z0-9_]+,data:[^\]]*\]$")
 
 
 def mask(secret: str) -> str:
@@ -576,6 +577,8 @@ def check_secrets(entry: ServerEntry) -> list[ConfigFinding]:
     hits: list[tuple[str, str, str]] = []  # (where, kind, masked)
 
     def look(where: str, key: str | None, value: str) -> None:
+        if _SOPS_VALUE.match(value.strip()):
+            return
         tok = _known_token(value)
         if tok:
             hits.append((where, tok[0], mask(tok[1])))

@@ -30,7 +30,7 @@ and your agent's tools don't.
 
 It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
 
-> **Status:** Beta · Python 3.10+ · version 0.11.2
+> **Status:** Beta · Python 3.10+ · version 0.11.3
 
 ## Measured results
 
@@ -39,6 +39,11 @@ From a hand-labelled scan of public MCP servers ([mcp-scan-study](https://github
 - **Scope-rule precision:** the v0.7 rewrite raised strict precision of HIGH `permission_scope` findings from 40% to 72.7% on a blind-labelled fresh corpus of 45 repositories, keeping all 16 accurate findings.
 - **Obfuscation:** description rules match a normalised form of the text, so look-alike letters, letter-spacing, doubled spaces and zero-width characters no longer evade them; findings on 7,991 real tool descriptions were unchanged by that hardening.
 - **In the wild:** no genuine tool poisoning was found across 135 public repositories. Most HIGH scope findings are by-design capabilities, which is why findings are review input, not verdicts.
+
+From 2,847 public MCP client configs ([config study](https://github.com/Pyhroff/mcp-scan-study/tree/master/config-study), [write-up](https://pyhroff.github.io/blog/what-public-mcp-configs-get-wrong.html)):
+
+- **What `config` finds:** 94.6% of servers that launch a package name no exact version, 97 files hold a plain-text credential, and three configs run look-alike packages.
+- **Precision:** in a hand-labelled random sample, 16 of 20 credential findings and all 43 other sampled findings were correct. Credential precision was 10 of 20 before 0.11.2 stopped reporting placeholders and dev defaults.
 
 ## What it actually scans
 
@@ -144,7 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Pyhroff/mcpaudit@v0.11.2   # or pin the release's full commit SHA
+      - uses: Pyhroff/mcpaudit@v0.11.3   # or pin the release's full commit SHA
 ```
 
 Inputs: `paths` (files to check, one per line; default: the tracked configs above), `fail-on` (`low`, `medium`,
@@ -155,7 +160,7 @@ from its own checkout into a private virtual environment, so the code that runs 
 To list findings in the repository's Security tab, upload the SARIF after it (needs `security-events: write`):
 
 ```yaml
-      - uses: Pyhroff/mcpaudit@v0.11.2
+      - uses: Pyhroff/mcpaudit@v0.11.3
         with:
           fail-on: none
       - uses: github/codeql-action/upload-sarif@v3
@@ -178,7 +183,7 @@ Stop a token or an unpinned package from being committed in the first place:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/Pyhroff/mcpaudit
-    rev: v0.11.2
+    rev: v0.11.3
     hooks:
       - id: mcpaudit-config
         # args: [--fail-on, medium]   # also block unpinned packages and home-folder access
