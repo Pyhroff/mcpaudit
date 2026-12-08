@@ -758,7 +758,7 @@
             "command": "npx",
             "args": [
               "-y",
-              "@playwright/mpc@1.0.0"
+              "chrome-devtool-mcp@1.0.0"
             ]
           }
         }
@@ -1057,6 +1057,82 @@
         "MCP101"
       ],
       "text": "{\n  // workspace servers\n  \"servers\": {\n    /* fetch */\n    \"fetch\": {\"command\": \"uvx\", \"args\": [\"mcp-server-fetch\",],},\n    \"docs\": {\"type\": \"http\", \"url\": \"https://example.com//mcp\"},\n  },\n}\n"
+    },
+    {
+      "name": "typo inside an official scope",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-sequentialthinking@1.0.0"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "placeholder host in a URL",
+      "expect": [
+        "MCP104"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://[SERVER_IP]:8080/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "placeholder port on localhost",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://localhost:PORT/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "localized placeholder for a key",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "server.js"
+            ],
+            "env": {
+              "API_KEY": "在这里填写你的API密钥",
+              "AUTH_TOKEN": "ваш_токен_доступа_сюда"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "accented password still counts",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "server.js"
+            ],
+            "env": {
+              "DB_PASSWORD": "Pässwörd-Winter-2024"
+            }
+          }
+        }
+      }
     },
     {
       "name": "not a config",

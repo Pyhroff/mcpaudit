@@ -2,6 +2,15 @@
 
 Notable changes by version.
 
+## v0.11.1
+
+Fixes from running `mcpaudit config` over 2,845 public MCP configs:
+
+- `config` and `lock` no longer crash on URLs with placeholders such as `http://[SERVER_IP]:8080/mcp` or `http://host:PORT/mcp` (Python's URL parser rejects them). URLs are now split without raising; lockfile hashes for ordinary URLs are unchanged.
+- MCP102 no longer reports placeholders written in another script (for example Chinese or Cyrillic "put your key here" text) as credentials. Accented Latin letters still count, since a password can contain them.
+- MCP105 no longer reports a typo inside an official npm scope (`@modelcontextprotocol/server-sequentialthinking`, `@modelcontextprotocol/server-reddit`) as a look-alike: only the scope's owner can publish there, so such a name fails to install rather than being squatted. Typos of the scope itself and unscoped copies (`playwright-mcp`) are still reported.
+- A regression test puts hostile values (broken URLs, NUL, right-to-left marks, 5,000-character strings) into every config field and checks that no rule, the lockfile identity or `--pin` raises.
+
 ## v0.11.0
 
 - **New: `mcpaudit config` checks the MCP servers your AI clients load.** It finds the config files of Claude Desktop, Claude Code, Cursor, VS Code, Cline, Windsurf, Antigravity and Gemini CLI on Windows, macOS and Linux (plus project files such as `.mcp.json`), reads JSON-with-comments, and reports eight rules with file and line locations (text, JSON, SARIF, `--fail-on`):

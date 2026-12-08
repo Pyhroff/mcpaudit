@@ -30,7 +30,7 @@ and your agent's tools don't.
 
 It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
 
-> **Status:** Beta · Python 3.10+ · version 0.11.0
+> **Status:** Beta · Python 3.10+ · version 0.11.1
 
 ## Measured results
 
@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Pyhroff/mcpaudit@v0.11.0   # or pin the release's full commit SHA
+      - uses: Pyhroff/mcpaudit@v0.11.1   # or pin the release's full commit SHA
 ```
 
 Inputs: `paths` (files to check, one per line; default: the tracked configs above), `fail-on` (`low`, `medium`,
@@ -151,7 +151,7 @@ from its own checkout into a private virtual environment, so the code that runs 
 To list findings in the repository's Security tab, upload the SARIF after it (needs `security-events: write`):
 
 ```yaml
-      - uses: Pyhroff/mcpaudit@v0.11.0
+      - uses: Pyhroff/mcpaudit@v0.11.1
         with:
           fail-on: none
       - uses: github/codeql-action/upload-sarif@v3
@@ -174,7 +174,7 @@ Stop a token or an unpinned package from being committed in the first place:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/Pyhroff/mcpaudit
-    rev: v0.11.0
+    rev: v0.11.1
     hooks:
       - id: mcpaudit-config
         # args: [--fail-on, medium]   # also block unpinned packages and home-folder access

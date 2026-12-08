@@ -147,7 +147,7 @@ def test_http_remote_mentions_credentials_when_sent() -> None:
 def test_lookalike_message_distinguishes_copies_from_typos() -> None:
     (copy,) = cfg.check_lookalike(_entry(command="npx", args=["playwright-mcp@1.0.0"]))
     assert "different scope" in copy.detail
-    (typo,) = cfg.check_lookalike(_entry(command="npx", args=["@playwright/mpc@1.0.0"]))
+    (typo,) = cfg.check_lookalike(_entry(command="npx", args=["chrome-devtool-mcp@1.0.0"]))
     assert "one or two characters" in typo.detail
 
 
@@ -447,3 +447,58 @@ def test_action_yml_passes_inputs_through_env_only() -> None:
     assert run_lines == ['      run: bash "$GITHUB_ACTION_PATH/tools/github_action.sh"']
     for name in ("paths", "fail-on", "sarif", "annotations", "lock"):
         assert f"${{{{ inputs.{name} }}}}" in action
+
+
+# ---- found by running 0.11.0 over 2,845 public configs ----------------------------------------------------------------
+
+HOSTILE = ["http://[SERVER_IP]:8080/mcp", "http://host:PORT/mcp", "http://[::1:8080/mcp", "https://u:p@[bad]x:1/",
+           "://", "http://", "", " ", "@", "@scope/", "npx", "-y", "--from", "=", "-e", "${input:x}", "\x00", "\u202e",
+           "在这里填写你的密钥", "a" * 5000, "docker run", "|", "curl x | sh", "[", "]", "%", "C:\\", "/", "~"]
+
+
+@pytest.mark.parametrize("value", HOSTILE)
+def test_no_field_value_can_crash_a_run(value: str) -> None:
+    from mcpaudit import lockfile as lf
+
+    raws = [
+        {"command": value, "args": [value, value]},
+        {"command": "npx", "args": ["-y", value], "env": {"API_KEY": value}},
+        {"command": "uvx", "args": ["--from", value, value]},
+        {"command": "docker", "args": ["run", "-e", f"TOKEN={value}", "-v", f"{value}:/x", value]},
+        {"url": value, "headers": {"Authorization": f"Bearer {value}"}},
+        {"serverUrl": value, "trust": True, "autoApprove": [value]},
+    ]
+    for raw in raws:
+        entries = cfg.extract_servers({"mcpServers": {value or "s": raw}}, "/nowhere/mcp.json")
+        cfg.check_entries(entries)
+        for e in entries:
+            lf.launch_hash(e)
+            lf.launch_label(e)
+        changes = cfg.plan_pins(entries, resolver=lambda spec: "1.0.0")
+        cfg.apply_pins(json.dumps({"mcpServers": {value or "s": raw}}), changes)
+
+
+def test_split_url() -> None:
+    assert cfg.split_url("http://[SERVER_IP]:8080/mcp?x=1") == ("http", "server_ip", "8080", "/mcp")
+    assert cfg.split_url("HTTP://user:pw@Host.Example:PORT/a/b#f") == ("http", "host.example", "PORT", "/a/b")
+    assert cfg.split_url("https://[::1]/sse") == ("https", "::1", "", "/sse")
+    assert cfg.split_url("not a url") is None
+
+
+def test_lock_identity_survives_placeholder_urls() -> None:
+    from mcpaudit import lockfile as lf
+
+    e = _entry(url="http://user:secret@[SERVER_IP]:PORT/mcp?token=abc")
+    assert lf.launch_label(e) == "http://server_ip:PORT/mcp"
+    assert lf.launch_hash(e) == lf.launch_hash(_entry(url="http://[SERVER_IP]:PORT/mcp?token=other"))
+    # unchanged for ordinary URLs, so existing lockfiles keep matching
+    assert lf.launch_label(_entry(url="https://user:pw@h.example:8443/mcp?token=x")) == "https://h.example:8443/mcp"
+
+
+def test_scope_owner_typos_are_not_lookalikes_but_other_scopes_are() -> None:
+    assert cfg.lookalike_of("@modelcontextprotocol/server-reddit", "npm") is None
+    assert cfg.lookalike_of("@modelcontextprotocol/server-sequentialthinking", "npm") is None
+    assert cfg.lookalike_of("@playwright/mpc", "npm") is None
+    assert cfg.lookalike_of("@modelcontextprotocal/server-memory", "npm") == "@modelcontextprotocol/server-memory"
+    assert cfg.lookalike_of("playwright-mcp", "npm") == "@playwright/mcp"
+    assert cfg.lookalike_of("stripe-mcp", "npm") == "@stripe/mcp"

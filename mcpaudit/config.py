@@ -528,7 +528,10 @@ def mask(secret: str) -> str:
 def _is_placeholder(value: str) -> bool:
     v = value.strip()
     return (not v or bool(_PLACEHOLDER.search(v)) or len(set(v)) <= 2 or "${" in v or v.startswith("$env:")
-            or v.lower() in ("true", "false", "null", "none"))
+            or v.lower() in ("true", "false", "null", "none")
+            # "在这里填写你的密钥", "ваш_ключ": localized placeholders. Keys and tokens are ASCII; accented Latin
+            # letters (U+00C0 to U+024F) still count, since a password can contain them.
+            or any(ord(c) > 0x24F for c in v))
 
 
 def _looks_like_secret_value(value: str, strength: int) -> bool:
@@ -659,6 +662,22 @@ def check_broad_paths(entry: ServerEntry, home: Path | None = None) -> list[Conf
 # ---- transport -----------------------------------------------------------------------------------------------------
 
 
+def split_url(url: str) -> tuple[str, str, str, str] | None:
+    """(scheme, host, port, path) without raising. urllib rejects common placeholders such as http://[SERVER_IP]/
+    or http://host:PORT/, and one such value must not stop a whole run. Host is lower-cased, without brackets or
+    user info; port is the text after the colon (may be non-numeric)."""
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)([^?#]*)", url.strip())
+    if not m:
+        return None
+    netloc = m.group(2).rpartition("@")[2]
+    if netloc.startswith("["):
+        host, _, rest = netloc[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+    else:
+        host, _, port = netloc.partition(":")
+    return m.group(1).lower(), host.lower(), port, m.group(3)
+
+
 def _is_loopback(host: str) -> bool:
     host = host.strip("[]").lower()
     return host in ("localhost", "::1", "0.0.0.0") or host.startswith("127.") or host.endswith(".localhost")
@@ -667,13 +686,13 @@ def _is_loopback(host: str) -> bool:
 def check_transport(entry: ServerEntry) -> list[ConfigFinding]:
     if not entry.url:
         return []
-    parsed = urllib.parse.urlsplit(entry.url)
-    if parsed.scheme.lower() != "http" or _is_loopback(parsed.hostname or ""):
+    parts = split_url(entry.url)
+    if not parts or parts[0] != "http" or _is_loopback(parts[1]):
         return []
-    sends_creds = bool(entry.headers) or bool(parsed.password) or bool(_URL_SECRET_PARAM.search(entry.url))
+    sends_creds = bool(entry.headers) or bool(_URL_CREDS.match(entry.url)) or bool(_URL_SECRET_PARAM.search(entry.url))
     return [_finding(
         entry, "MCP104", Severity.HIGH,
-        f"Connects to {parsed.hostname} over http://. Anyone on the network path can read and change the tool "
+        f"Connects to {parts[1] or 'a remote host'} over http://. Anyone on the network path can read and change the tool "
         f"list and every tool result before your model sees them"
         + (", and the credentials sent with each request." if sends_creds else "."),
         "Use the server's https:// address.",
@@ -723,6 +742,8 @@ def lookalike_of(name: str, ecosystem: str) -> str | None:
     n = name.lower()
     if not official or n in official:
         return None
+    if n.startswith("@") and n.split("/")[0] in {o.split("/")[0] for o in official if o.startswith("@")}:
+        return None  # only the scope's owner can publish there, so a typo fails to install rather than being squatted
     for o in sorted(official):
         if _flatten(n) == _flatten(o):
             return o  # same words, different scope or separators: an unofficial copy
