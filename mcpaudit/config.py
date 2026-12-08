@@ -513,6 +513,7 @@ def secret_name_strength(name: str) -> int:
             return 1
     return 0
 _PLACEHOLDER = re.compile(r"(?i)^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0-9_]*%$|^<.*>$|^\{\{.*\}\}$|"
+                          r"^\{[^{}]*\}$|^\[[A-Za-z_ -]+\]$|"
                           r"your|xxx|changeme|change_me|example|placeholder|replace|dummy|redacted|\*\*\*|^todo$")
 _URL_CREDS = re.compile(r"^[a-z][a-z0-9+.-]*://[^/\s:@]+:([^@\s/]+)@", re.IGNORECASE)
 _URL_SECRET_PARAM = re.compile(r"(?i)[?&](api[_-]?key|apikey|token|access[_-]?token|key|secret|auth)=([^&#\s]+)")
@@ -534,17 +535,22 @@ def _is_placeholder(value: str) -> bool:
             or any(ord(c) > 0x24F for c in v))
 
 
+def _wordlike(value: str) -> bool:
+    """Letters in a single case, optionally joined by - _ . or spaces: postgres, PASSWORD, API_KEY_GOES_HERE,
+    my-dev-secret. In public configs these are almost always placeholders or dev defaults; generated keys and
+    passwords mix in digits, symbols or both cases."""
+    return bool(re.fullmatch(r"[a-z]+(?:[-_. ][a-z]+)*|[A-Z]+(?:[-_. ][A-Z]+)*", value.strip()))
+
+
 def _looks_like_secret_value(value: str, strength: int) -> bool:
     v = value.strip()
-    if strength == 0 or _is_placeholder(v) or re.search(r"\s", v):
+    if strength == 0 or _is_placeholder(v) or _wordlike(v) or re.search(r"\s", v):
         return False
     if re.match(r"^(https?://|/|[A-Za-z]:[\\/]|\.{1,2}/|~)", v) or re.fullmatch(r"[\d.:-]+", v):
         return False
     if strength == 2:
         return len(v) >= 6
     # token/key-like names also label settings (TOKEN_LIMIT=4096, AUTH_MODE=oauth): want something key-shaped
-    if re.fullmatch(r"[a-z]+([-_.][a-z]+)*", v):
-        return False
     return len(v) >= 24 or (len(v) >= 12 and bool(re.search(r"\d", v)) and bool(re.search(r"[A-Za-z]", v)))
 
 
@@ -575,11 +581,11 @@ def check_secrets(entry: ServerEntry) -> list[ConfigFinding]:
             hits.append((where, tok[0], mask(tok[1])))
             return
         m = _URL_CREDS.match(value)
-        if m and not _is_placeholder(m.group(1)):
+        if m and not (_is_placeholder(m.group(1)) or _wordlike(m.group(1)) or _local_or_template_url(value)):
             hits.append((where, "password in URL", mask(m.group(1))))
             return
         m = _URL_SECRET_PARAM.search(value)
-        if m and not _is_placeholder(m.group(2)) and len(m.group(2)) >= 8:
+        if m and not (_is_placeholder(m.group(2)) or _wordlike(m.group(2))) and len(m.group(2)) >= 8:
             hits.append((where, f"'{m.group(1)}' URL parameter", mask(m.group(2))))
             return
         if key and _looks_like_secret_value(value, secret_name_strength(key)):
@@ -625,6 +631,14 @@ _ROOT_PATHS = re.compile(r"^(/|[A-Za-z]:[\\/]?|\\\\|\\)$")
 _HOME_TOKENS = re.compile(r"^(~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$\{userHome\}|\$env:USERPROFILE)[\\/]?$",
                           re.IGNORECASE)
 _HOME_PATHS = re.compile(r"^(/Users/[^/\\]+|/home/[^/\\]+|/root|[A-Za-z]:[\\/]Users[\\/][^/\\]+)[\\/]?$", re.IGNORECASE)
+_PLACEHOLDER_USERS = {"user", "username", "name", "me", "you", "someone"}
+
+
+def _placeholder_home(path: str) -> bool:
+    """/home/user, /Users/yourname, C:\\Users\\<you>: a stand-in from documentation, not a real account."""
+    user = re.split(r"[\\/]", path.rstrip("/\\"))[-1]
+    return (user.lower() in _PLACEHOLDER_USERS or bool(re.fullmatch(r"<.*>|\{[^{}]*\}|\[[^\]]*\]", user))
+            or bool(re.search(r"(?i)your|xxx|example|placeholder|changeme|dummy", user)))
 
 
 def check_broad_paths(entry: ServerEntry, home: Path | None = None) -> list[ConfigFinding]:
@@ -639,7 +653,8 @@ def check_broad_paths(entry: ServerEntry, home: Path | None = None) -> list[Conf
             continue
         if _ROOT_PATHS.match(v):
             roots.append(v)
-        elif _HOME_TOKENS.match(v) or _HOME_PATHS.match(v) or v.rstrip("/\\").lower() == home_str:
+        elif (v.rstrip("/\\").lower() == home_str or _HOME_TOKENS.match(v)
+              or (_HOME_PATHS.match(v) and not _placeholder_home(v))):
             homes.append(v)
     findings = []
     if roots:
@@ -678,6 +693,30 @@ def split_url(url: str) -> tuple[str, str, str, str] | None:
     return m.group(1).lower(), host.lower(), port, m.group(3)
 
 
+def _template_host(url: str) -> bool:
+    """http://{server-ip}:{port}/, http://HA_HOST:8123, http://[SERVER_IP]/, http://your-server/: a URL from
+    documentation that still has to be filled in."""
+    m = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)", url.strip())
+    if not m:
+        return False
+    netloc = m.group(1).rpartition("@")[2]
+    if netloc.startswith("["):
+        host, _, rest = netloc[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+        if ":" not in host:  # brackets are only for IPv6 literals
+            return True
+    else:
+        host, _, port = netloc.partition(":")
+    return (bool(re.search(r"[{}<>$*\s]", host)) or bool(port and not port.isdigit())
+            or bool(re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", host))
+            or bool(re.search(r"(?i)your|xxx|placeholder", host)))
+
+
+def _local_or_template_url(url: str) -> bool:
+    parts = split_url(url)
+    return parts is not None and (_is_loopback(parts[1]) or _template_host(url))
+
+
 def _is_loopback(host: str) -> bool:
     host = host.strip("[]").lower()
     return host in ("localhost", "::1", "0.0.0.0") or host.startswith("127.") or host.endswith(".localhost")
@@ -687,7 +726,7 @@ def check_transport(entry: ServerEntry) -> list[ConfigFinding]:
     if not entry.url:
         return []
     parts = split_url(entry.url)
-    if not parts or parts[0] != "http" or _is_loopback(parts[1]):
+    if not parts or parts[0] != "http" or _is_loopback(parts[1]) or _template_host(entry.url):
         return []
     sends_creds = bool(entry.headers) or bool(_URL_CREDS.match(entry.url)) or bool(_URL_SECRET_PARAM.search(entry.url))
     return [_finding(
