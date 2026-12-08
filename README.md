@@ -30,7 +30,7 @@ and your agent's tools don't.
 
 It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
 
-> **Status:** Beta · Python 3.10+ · version 0.11.1
+> **Status:** Beta · Python 3.10+ · version 0.11.2
 
 ## Measured results
 
@@ -117,6 +117,10 @@ It runs this same checker in the page with Pyodide; the config is not uploaded.
 | MCP107 | Container options that hand over the host: `--privileged`, the Docker socket, host network, root or home mounts | high |
 | MCP108 | Tools approved without asking (`trust`, `autoApprove`, `alwaysAllow`) | medium / low |
 
+Values that are still placeholders are skipped: `${VAR}` and `<your-key>` references, single-case words such as
+`postgres` or `API_KEY_GOES_HERE`, dev passwords in `localhost` database URLs, `/home/user`, and template hosts
+such as `http://{server-ip}:{port}/`.
+
 Pin every unpinned package to its current release (npm and PyPI), keeping the file's comments and a `.bak` copy:
 
 ```bash
@@ -140,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Pyhroff/mcpaudit@v0.11.1   # or pin the release's full commit SHA
+      - uses: Pyhroff/mcpaudit@v0.11.2   # or pin the release's full commit SHA
 ```
 
 Inputs: `paths` (files to check, one per line; default: the tracked configs above), `fail-on` (`low`, `medium`,
@@ -151,7 +155,7 @@ from its own checkout into a private virtual environment, so the code that runs 
 To list findings in the repository's Security tab, upload the SARIF after it (needs `security-events: write`):
 
 ```yaml
-      - uses: Pyhroff/mcpaudit@v0.11.1
+      - uses: Pyhroff/mcpaudit@v0.11.2
         with:
           fail-on: none
       - uses: github/codeql-action/upload-sarif@v3
@@ -174,7 +178,7 @@ Stop a token or an unpinned package from being committed in the first place:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/Pyhroff/mcpaudit
-    rev: v0.11.1
+    rev: v0.11.2
     hooks:
       - id: mcpaudit-config
         # args: [--fail-on, medium]   # also block unpinned packages and home-folder access

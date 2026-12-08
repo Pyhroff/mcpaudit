@@ -2,6 +2,22 @@
 
 Notable changes by version.
 
+## v0.11.2
+
+Precision fixes from hand-labelling a random sample of findings from the public config study. In that sample,
+10 of 20 MCP102 findings, 2 of 8 MCP103 and 2 of 8 MCP104 were placeholders or dev defaults.
+
+- MCP102 skips values made of letters in a single case, optionally joined by `-`, `_`, `.` or spaces (`postgres`,
+  `PASSWORD`, `API_KEY_GOES_HERE`), in credential-named settings, URL passwords and URL parameters. Generated keys
+  and passwords mix in digits, symbols or both cases, and those are still reported.
+- MCP102 skips passwords in URLs that point at `localhost` or a template host (`postgresql://postgres:devpass@localhost`,
+  `...@{db-host}`), and treats `{name}` and `[NAME]` as placeholders.
+- MCP103 skips stand-in home folders from documentation (`/home/user`, `/Users/yourname`, `C:\Users\<you>`) unless the
+  path is your own home folder.
+- MCP104 skips template URLs: placeholder characters in the host (`{server-ip}`), a non-numeric port, an all-caps
+  variable name as the host (`HA_HOST`), a bracketed name that is not an IPv6 address, or `your-server`. Lower-case
+  hosts with underscores, such as Docker Compose service names, are still reported.
+
 ## v0.11.1
 
 Fixes from running `mcpaudit config` over 2,845 public MCP configs:

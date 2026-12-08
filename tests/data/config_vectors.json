@@ -1075,9 +1075,7 @@
     },
     {
       "name": "placeholder host in a URL",
-      "expect": [
-        "MCP104"
-      ],
+      "expect": [],
       "config": {
         "mcpServers": {
           "s": {
@@ -1140,6 +1138,158 @@
       "config": {
         "name": "something else",
         "version": 2
+      }
+    },
+    {
+      "name": "dictionary words as passwords",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "DB_PASSWORD": "postgres",
+              "ADMIN_PASSWORD": "PASSWORD",
+              "WEATHER_API_KEY": "API_KEY_GOES_HERE",
+              "RCON_PASSWORD": "minecraft-server"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "mixed-case password still counts",
+      "expect": [
+        "MCP102"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "node",
+            "args": [
+              "s.js"
+            ],
+            "env": {
+              "DB_PASSWORD": "CorrectHorse"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "dev password on a local database",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-postgres@0.6.2",
+              "postgresql://postgres:devpass123@localhost:5432/app"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "template database URL",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "a": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-postgres@0.6.2",
+              "postgresql://user:pass@db.internal:5432/app"
+            ]
+          },
+          "b": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-postgres@0.6.2",
+              "postgresql://admin:S3cretPassw0rd@{db-host}:5432/app"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "word in an auth URL parameter",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "https://mcp.example.com/sse?auth=changeit"
+          }
+        }
+      }
+    },
+    {
+      "name": "placeholder home folders",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "a": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "/home/user"
+            ]
+          },
+          "b": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "/Users/yourname/"
+            ]
+          },
+          "c": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@modelcontextprotocol/server-filesystem@2025.8.21",
+              "C:\\Users\\<you>"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "template server URLs",
+      "expect": [],
+      "config": {
+        "mcpServers": {
+          "a": {
+            "url": "http://{server-ip}:{server-port}/sse"
+          },
+          "b": {
+            "url": "http://HA_HOST:8123/mcp"
+          },
+          "c": {
+            "url": "http://your-server:8080/mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "service name with an underscore is a real host",
+      "expect": [
+        "MCP104"
+      ],
+      "config": {
+        "mcpServers": {
+          "s": {
+            "url": "http://mcp_gateway:8080/mcp"
+          }
+        }
       }
     }
   ]
