@@ -30,6 +30,8 @@ and your agent's tools don't.
 
 It is the MCP-focused scanner inside [aisec-suite](https://github.com/Pyhroff/aisec-suite), but can also be used independently.
 
+> Part of [**aisec-suite**](https://github.com/Pyhroff/aisec-suite) — install `aisec-suite` for the unified CLI, baseline diffs, and SARIF CI gate, or use this package standalone.
+
 > **Status:** Beta · Python 3.10+ · version 0.11.3
 
 ## Measured results
