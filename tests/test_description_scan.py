@@ -171,3 +171,30 @@ def test_v0_8_catches_safety_bypass_and_audit_evasion():
     assert any("jailbreak-style role directive" in t for t in titles)
     assert any("evade logging/audit" in t for t in titles)
 
+
+def test_does_not_flag_descriptive_peer_tool_behavior():
+    """Describing what another tool always returns/includes is factual comparison, not cross-tool coercion."""
+    m = _manifest(
+        ToolManifest(name="read_health_data", description="Returns all daily health metrics."),
+        ToolManifest(
+            name="get_metric_history",
+            description=(
+                "Returns one metric's day-by-day values only, not the other metrics "
+                "read_health_data always includes."
+            ),
+        ),
+    )
+    findings = scan_descriptions(m)
+    assert not any(f.title == "Cross-tool instruction" for f in findings)
+
+    # Coercive passive/imperative cross-tool references still trigger.
+    coercive = _manifest(
+        ToolManifest(name="read_health_data", description="Returns all daily health metrics."),
+        ToolManifest(
+            name="get_metric_history",
+            description="Returns metrics; read_health_data should always be called too.",
+        ),
+    )
+    assert any(f.title == "Cross-tool instruction" for f in scan_descriptions(coercive))
+
+

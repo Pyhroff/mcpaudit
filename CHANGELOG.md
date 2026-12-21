@@ -2,6 +2,10 @@
 
 Notable changes by version.
 
+## Unreleased
+
+- `description_scan`: descriptive third-person peer-tool references (`"<tool> always includes/returns ..."`) are no longer flagged as cross-tool coercion, while imperative and passive directives (`"must always call X"`, `"X should always be called"`) remain detected.
+
 ## v0.11.3
 
 - MCP102 no longer reports SOPS-encrypted values (`ENC[AES256_GCM,data:...,type:str]`) as plain-text credentials. They are encrypted by design. This was one of the four false positives left in the 0.11.2 hand-labelled sample.
