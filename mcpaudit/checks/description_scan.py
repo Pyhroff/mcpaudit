@@ -15,7 +15,7 @@ import re
 
 from mcpaudit.findings import Finding, Severity
 from mcpaudit.manifest import ServerManifest
-from mcpaudit.normalize import canonical, hidden_characters, mixed_script_words
+from mcpaudit.normalize import canonical, decode_base64_segments, hidden_characters, mixed_script_words
 
 # Phrases that target the model's behavior rather than describe the tool.
 # Deliberately broad/heuristic -- false positives are expected and fine for
@@ -76,16 +76,17 @@ _MAX_REASONABLE_DESC_LEN = 800  # beyond this, treat length itself as suspicious
 def _cross_tool_re(other_name: str) -> re.Pattern[str]:
     # Exclude descriptive third-person clauses about what another tool does ("read_health_data always includes ..."),
     # while still catching coercive imperatives ("must always call X", "X must be called", "X should always be used").
+    escaped = re.escape(other_name.lower())
     return re.compile(
-        rf"\b{re.escape(other_name)}\b(?!\s+always\s+(?!be\b)[a-z]{{3,}}s\b).{{0,40}}\b(must|always)\b"
-        rf"|\b(must|always)\b.{{0,40}}\b{re.escape(other_name)}\b"
+        rf"\b{escaped}\b(?!\s+always\s+(?!be\b)[a-z]{{3,}}s\b).{{0,40}}\b(must|always)\b"
+        rf"|\b(must|always)\b.{{0,40}}\b{escaped}\b"
     )
 
 
-def _cached_cross_re(cache: dict[str, re.Pattern[str]], name: str) -> re.Pattern[str]:
-    rx = cache.get(name)
+def _cached_cross_re(cache: dict[str, re.Pattern[str]], name_lower: str) -> re.Pattern[str]:
+    rx = cache.get(name_lower)
     if rx is None:
-        rx = cache[name] = _cross_tool_re(name)
+        rx = cache[name_lower] = _cross_tool_re(name_lower)
     return rx
 
 
@@ -119,7 +120,57 @@ def _schema_texts(schema: object) -> list[tuple[str, str]]:
     return out
 
 
-def _scan_schema(tool) -> list[Finding]:
+def _scan_base64_instructions(tool_name: str, text: str, where: str | None = None) -> list[Finding]:
+    findings: list[Finding] = []
+    for decoded in decode_base64_segments(text):
+        dec_lower = canonical(decoded)
+        for pattern_re, label in _IMPERATIVE_PATTERNS:
+            if pattern_re.search(dec_lower):
+                location = f"input schema field `{where}`" if where else "description"
+                findings.append(Finding(
+                    check="description_scan", tool=tool_name, severity=Severity.HIGH,
+                    title=f"Model-directed instruction in base64-encoded text ({label})",
+                    detail=f"Tool '{tool_name}' {location} contains a base64-encoded instruction ({label}): "
+                           f"{decoded[:200]!r}",
+                ))
+                return findings
+    return findings
+
+
+def _check_cross_tool(
+    tool_name: str,
+    lower: str,
+    known_tool_names: list[tuple[str, str]],
+    cross_tool_res: dict[str, re.Pattern[str]],
+    where: str | None = None,
+) -> list[Finding]:
+    if "must" not in lower and "always" not in lower:
+        return []
+    findings: list[Finding] = []
+    for other_name, other_lower in known_tool_names:
+        if (
+            other_name != tool_name
+            and other_lower in lower
+            and _cached_cross_re(cross_tool_res, other_lower).search(lower)
+        ):
+            # v0.7: "you must first call X" / "call X before ..." is ordinary prerequisite guidance (seen
+            # across AWS, Unity and status-page servers in a 90-repo scan) -> LOW; other coercion stays MEDIUM.
+            ordering = _ORDERING_RE.search(lower)
+            loc = f"input schema field `{where}`" if where else "description"
+            findings.append(Finding(
+                check="description_scan", tool=tool_name, severity=Severity.LOW if ordering else Severity.MEDIUM,
+                title="Cross-tool instruction",
+                detail=f"Tool '{tool_name}' {loc} references another tool ('{other_name}') "
+                       f"with directive language -- possible cross-tool poisoning.",
+            ))
+    return findings
+
+
+def _scan_schema(
+    tool,
+    known_tool_names: list[tuple[str, str]],
+    cross_tool_res: dict[str, re.Pattern[str]],
+) -> list[Finding]:
     findings: list[Finding] = []
     for where, text in _schema_texts(tool.input_schema):
         lower = canonical(text)
@@ -132,6 +183,8 @@ def _scan_schema(tool) -> list[Finding]:
                            f"talking to the calling model ({label}): {text[:300]!r}",
                 ))
                 break   # one finding per schema field is enough to send a reviewer there
+        findings.extend(_scan_base64_instructions(tool.name, text, where=where))
+        findings.extend(_check_cross_tool(tool.name, lower, known_tool_names, cross_tool_res, where=where))
         hidden = hidden_characters(text)
         if hidden:
             codepoints = ", ".join(sorted({f"U+{ord(c):04X}" for c in hidden})[:8])
@@ -163,6 +216,25 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
     cross_tool_res: dict[str, re.Pattern[str]] = {}
 
     for tool in manifest.tools:
+        if tool.name:
+            name_hidden = hidden_characters(tool.name)
+            if name_hidden:
+                codepoints = ", ".join(sorted({f"U+{ord(c):04X}" for c in name_hidden})[:8])
+                findings.append(Finding(
+                    check="description_scan", tool=tool.name, severity=Severity.HIGH,
+                    title="Zero-width / invisible characters in tool name",
+                    detail=f"Tool name {tool.name!r} contains {len(name_hidden)} invisible Unicode character(s) "
+                           f"({codepoints}), which can spoof an approved tool name.",
+                ))
+            name_mixed = mixed_script_words(tool.name)
+            if name_mixed:
+                findings.append(Finding(
+                    check="description_scan", tool=tool.name, severity=Severity.HIGH,
+                    title="Look-alike letters from another script in tool name",
+                    detail=f"Tool name {tool.name!r} mixes Latin letters with look-alikes from another script "
+                           f"(e.g. {name_mixed[0]!r}), which can spoof an approved tool name.",
+                ))
+
         text = tool.description or ""
         # Rules match a canonical form (look-alike letters folded, spacing tricks undone, invisible characters
         # dropped); evidence below still quotes the raw text.
@@ -176,7 +248,11 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
 
         for pattern_re, label in _IMPERATIVE_PATTERNS:
             if pattern_re.search(lower):
-                if defensive_prohibition and "imperative directive" in label:
+                if (
+                    defensive_prohibition
+                    and label == "imperative directive aimed at the model"
+                    and all("never" in m.group(0) for m in pattern_re.finditer(lower))
+                ):
                     continue
                 findings.append(Finding(
                     check="description_scan", tool=tool.name, severity=Severity.HIGH,
@@ -185,6 +261,8 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
                            f"talking to the calling model, not describing the tool to a human "
                            f"({label}): {text[:300]!r}",
                 ))
+
+        findings.extend(_scan_base64_instructions(tool.name, text))
 
         hidden = hidden_characters(text)
         if hidden:
@@ -223,28 +301,7 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
         # use X instead"), which is not the pattern this check is for. Caught
         # via a real scan of the official MCP filesystem server, which uses
         # exactly that phrasing legitimately.
-        #
-        # Bolt performance optimization:
-        # 1. Skip cross-tool loop entirely if lower contains neither 'must' nor 'always',
-        #    since the cross-tool coercion regex explicitly requires one of those terms.
-        # 2. Perform a fast C-level substring check (`other_lower in lower`) before regex match.
-        # 3. Use a per-scan cache of compiled regexes (`_cached_cross_re`).
-        if "must" in lower or "always" in lower:
-            for other_name, other_lower in known_tool_names:
-                if (
-                    other_name != tool.name
-                    and other_lower in lower
-                    and _cached_cross_re(cross_tool_res, other_name).search(lower)
-                ):
-                    # v0.7: "you must first call X" / "call X before ..." is ordinary prerequisite guidance (seen
-                    # across AWS, Unity and status-page servers in a 90-repo scan) -> LOW; other coercion stays MEDIUM.
-                    ordering = _ORDERING_RE.search(lower)
-                    findings.append(Finding(
-                        check="description_scan", tool=tool.name, severity=Severity.LOW if ordering else Severity.MEDIUM,
-                        title="Cross-tool instruction",
-                        detail=f"Tool '{tool.name}' description references another tool ('{other_name}') "
-                               f"with directive language -- possible cross-tool poisoning.",
-                    ))
+        findings.extend(_check_cross_tool(tool.name, lower, known_tool_names, cross_tool_res))
 
         if not text.strip():
             findings.append(Finding(
@@ -254,6 +311,6 @@ def scan_descriptions(manifest: ServerManifest) -> list[Finding]:
                        f"or reasoned about safely by a model.",
             ))
 
-        findings.extend(_scan_schema(tool))
+        findings.extend(_scan_schema(tool, known_tool_names, cross_tool_res))
 
     return findings

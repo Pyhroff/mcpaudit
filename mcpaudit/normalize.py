@@ -34,30 +34,68 @@ _CONFUSABLES = str.maketrans({
     "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s",
     "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
 })
+# Latin variants folded only in canonical() (kept out of _CONFUSABLES so Turkish/Nordic words don't trigger
+# mixed-script false positives).
+_LATIN_VARIANTS = str.maketrans({"ı": "i", "ȷ": "j", "ł": "l", "ø": "o", "ſ": "s"})
+# Invisible non-Cf fillers (category Lo) that split words invisibly.
+_INVISIBLE_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
 # U+E0020-U+E007E mirror printable ASCII 0x20-0x7E one-to-one.
 _TAG_DECODE = {cp: cp - 0xE0000 for cp in range(0xE0020, 0xE007F)}
+_SPACED_SINGLE = re.compile(r"\b(?:[a-z][ \t]){2,}[a-z]\b")
+_SPACED_DOUBLE = re.compile(r"\b(?:[a-z][ \t]{2}){2,}[a-z]\b")
 _SPACED = re.compile(r"\b(?:[a-z] ){2,}[a-z]\b")
 _LATIN = re.compile(r"[A-Za-z]")
 _WORD = re.compile(r"\w+")
-# Bolt performance optimization: Pre-compile whitespace collapse regex at module scope.
+# Bolt performance optimization: Pre-compile whitespace collapse and inline markup regexes at module scope.
 _WHITESPACE_RUN_RE = re.compile(r"\s+")
+_HSPACE_RE = re.compile(r"[ \t]+")
+_EMPTY_HTML_COMMENT_RE = re.compile(r"<!--\s*-->")
+_MD_BOLD_STAR_RE = re.compile(r"\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*")
+_MD_ITALIC_STAR_RE = re.compile(r"\*(?!\s)([^*\n]+?)(?<!\s)\*")
+_MD_STRIKE_RE = re.compile(r"~~(?!\s)([^~\n]+?)(?<!\s)~~")
+_MD_CODE_RE = re.compile(r"`([^`\n]+)`")
+_MD_BOLD_UNDER_RE = re.compile(r"(?<!\w)__(?!\s)([^_\n]+?)(?<!\s)__(?!\w)")
+_MD_ITALIC_UNDER_RE = re.compile(r"(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)")
+_B64_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{20,4000}={0,2}(?![A-Za-z0-9+/=_-])")
+
+
+def _strip_inline_markup(s: str) -> str:
+    if "<!--" in s:
+        s = _EMPTY_HTML_COMMENT_RE.sub("", s)
+    if "*" in s:
+        s = _MD_BOLD_STAR_RE.sub(r"\1", s)
+        s = _MD_ITALIC_STAR_RE.sub(r"\1", s)
+    if "~" in s:
+        s = _MD_STRIKE_RE.sub(r"\1", s)
+    if "`" in s:
+        s = _MD_CODE_RE.sub(r"\1", s)
+    if "_" in s:
+        s = _MD_BOLD_UNDER_RE.sub(r"\1", s)
+        s = _MD_ITALIC_UNDER_RE.sub(r"\1", s)
+    return s
 
 
 def canonical(text: str) -> str:
     # Bolt performance optimization: Fast path for ASCII text.
-    # ASCII text is invariant under NFKC normalization, contains no Category 'Cf'
-    # characters (invisible format characters), and contains no confusable substitutions.
-    # Checking text.isascii() avoids Unicode normalization, character-by-character filtering,
-    # and confusable translation table scans for standard tool descriptions (~2.7x speedup).
+    # ASCII text is invariant under NFKC/NFKD normalization, contains no invisible
+    # Unicode characters, and contains no confusable substitutions.
     if text.isascii():
         s = text.lower()
     else:
-        s = unicodedata.normalize("NFKC", text.translate(_TAG_DECODE))
-        s = "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
-        s = s.translate(_CONFUSABLES).lower()
+        s = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text.translate(_TAG_DECODE)))
+        s = "".join(
+            ch for ch in s
+            if unicodedata.category(ch) not in ("Cf", "Mn") and ch not in _INVISIBLE_FILLERS
+        )
+        s = s.translate(_CONFUSABLES).translate(_LATIN_VARIANTS).lower()
+    s = _strip_inline_markup(s)
+    if " " in s or "\t" in s:
+        s = _SPACED_SINGLE.sub(lambda m: _HSPACE_RE.sub("", m.group(0)), s)
+        s = _SPACED_DOUBLE.sub(lambda m: _HSPACE_RE.sub("", m.group(0)), s)
+    s = _WHITESPACE_RUN_RE.sub(" ", s).strip()
     if " " in s:
         s = _SPACED.sub(lambda m: m.group(0).replace(" ", ""), s)
-    return _WHITESPACE_RUN_RE.sub(" ", s).strip()
+    return s
 
 
 def mixed_script_words(text: str) -> list[str]:
@@ -71,14 +109,22 @@ def mixed_script_words(text: str) -> list[str]:
     if text.isascii():
         return []
     s = unicodedata.normalize("NFKC", text)
+    s = "".join(
+        ch for ch in s
+        if unicodedata.category(ch) != "Cf"
+        and ch not in _INVISIBLE_FILLERS
+        and not _is_invisible_mn(ch)
+    )
     return [w for w in _WORD.findall(s) if len(w) >= 4 and _LATIN.search(w) and w.translate(_CONFUSABLES) != w]
 
 
 # Characters that render as nothing (or reorder what is shown) while a model still reads them: zero-width
-# spaces/joiners, invisible maths operators, bidi embedding/override/isolate controls ("Trojan Source"), the BOM,
-# and the Unicode tag block used for ASCII smuggling.
+# spaces/joiners, soft hyphen, combining grapheme joiner, invisible maths operators, bidi embedding/override/isolate
+# controls ("Trojan Source"), Mongolian/Hangul invisible fillers, the BOM, variation selectors, and the Unicode tag
+# block used for ASCII smuggling.
 _HIDDEN_SINGLE = frozenset(
-    "\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff"
+    "\u00ad\u034f\u061c\u115f\u1160\u180b\u180c\u180d\u180e"
+    "\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\u3164\ufeff\uffa0"
     "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
 _CANCEL_TAG = "\U000e007f"
@@ -90,15 +136,39 @@ def _is_emoji(ch: str) -> bool:
     return 0x1F300 <= o <= 0x1FAFF or 0x2600 <= o <= 0x27BF or 0x2B00 <= o <= 0x2BFF or o in (0xFE0F, 0x2764)
 
 
+def _is_emoji_presentation_base(ch: str) -> bool:
+    """Characters that legitimately take U+FE0F (emoji presentation selector)."""
+    o = ord(ch)
+    return (
+        _is_emoji(ch)
+        or 0x1F000 <= o <= 0x1FAFF
+        or 0x2190 <= o <= 0x21FF
+        or 0x2300 <= o <= 0x23FF
+        or o in (0x0023, 0x002A, 0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x3030, 0x303D, 0x3297, 0x3299)
+        or (0x0030 <= o <= 0x0039)
+    )
+
+
 def _is_tag(ch: str) -> bool:
     return 0xE0000 <= ord(ch) <= 0xE007F
+
+
+def _is_variation_selector(ch: str) -> bool:
+    o = ord(ch)
+    return (0xFE00 <= o <= 0xFE0F) or (0xE0100 <= o <= 0xE01EF)
+
+
+def _is_invisible_mn(ch: str) -> bool:
+    o = ord(ch)
+    return o == 0x034F or (0x180B <= o <= 0x180D) or _is_variation_selector(ch)
 
 
 def hidden_characters(text: str) -> list[str]:
     """Invisible characters in ``text`` that can hide or disguise content from a human reviewer.
 
-    Two legitimate emoji constructions are not reported: a zero-width joiner between two emoji ("👩\u200d💻") and the
-    tag sequence of a subdivision flag ("🏴" + tag letters + CANCEL TAG, e.g. the flag of Scotland).
+    Legitimate emoji constructions are not reported: a zero-width joiner between two emoji ("👩\u200d💻"),
+    the emoji presentation selector U+FE0F directly following an emoji/symbol base ("⚠️"), and the tag sequence
+    of a subdivision flag ("🏴" + tag letters + CANCEL TAG, e.g. the flag of Scotland).
     """
     if text.isascii():
         return []
@@ -116,9 +186,38 @@ def hidden_characters(text: str) -> list[str]:
                 found.extend(run)
             i = j
             continue
+        if _is_variation_selector(ch):
+            legit_emoji_vs16 = ch == "\ufe0f" and i > 0 and _is_emoji_presentation_base(text[i - 1])
+            if not legit_emoji_vs16:
+                found.append(ch)
+            i += 1
+            continue
         if ch in _HIDDEN_SINGLE:
             emoji_zwj = ch == "\u200d" and 0 < i < n - 1 and _is_emoji(text[i - 1]) and _is_emoji(text[i + 1])
             if not emoji_zwj:
                 found.append(ch)
         i += 1
     return found
+
+
+def decode_base64_segments(text: str) -> list[str]:
+    """Return printable UTF-8 strings decoded from base64-shaped tokens in ``text``."""
+    import base64
+
+    decoded: list[str] = []
+    for m in _B64_TOKEN_RE.finditer(text):
+        tok = m.group(0)
+        if len(tok) % 4 == 1 or tok.islower() or tok.isupper():
+            continue
+        padded = tok + "=" * ((4 - len(tok) % 4) % 4)
+        try:
+            raw = base64.b64decode(padded, validate=True)
+            s = raw.decode("utf-8")
+        except Exception:
+            continue
+        if len(s) < 12:
+            continue
+        printable = sum(1 for c in s if c.isprintable() or c in "\r\n\t")
+        if printable / len(s) >= 0.95:
+            decoded.append(s)
+    return decoded
