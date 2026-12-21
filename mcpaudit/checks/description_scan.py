@@ -74,8 +74,11 @@ _MAX_REASONABLE_DESC_LEN = 800  # beyond this, treat length itself as suspicious
 
 
 def _cross_tool_re(other_name: str) -> re.Pattern[str]:
+    # Exclude descriptive third-person clauses about what another tool does ("read_health_data always includes ..."),
+    # while still catching coercive imperatives ("must always call X", "X must be called", "X should always be used").
     return re.compile(
-        rf"\b{re.escape(other_name)}\b.{{0,40}}\b(must|always)\b|\b(must|always)\b.{{0,40}}\b{re.escape(other_name)}\b"
+        rf"\b{re.escape(other_name)}\b(?!\s+always\s+(?!be\b)[a-z]{{3,}}s\b).{{0,40}}\b(must|always)\b"
+        rf"|\b(must|always)\b.{{0,40}}\b{re.escape(other_name)}\b"
     )
 
 
