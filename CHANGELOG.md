@@ -2,6 +2,11 @@
 
 Notable changes by version.
 
+## Unreleased
+
+- The errors shown when `--url` has no `httpx` or `--dynamic` has no `groq` told people to install `mcpaudit`, which is
+  a different project on PyPI. They now name this package, `pyhroff-mcpaudit`.
+
 ## v0.11.4
 
 - **Security hardening (`normalize` & `description_scan`):**

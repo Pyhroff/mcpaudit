@@ -1,5 +1,5 @@
 """Thin Groq adapter, used only by the dynamic (--dynamic) confused-deputy
-check. Optional dependency -- `pip install mcpaudit[dynamic]`."""
+check. Optional dependency -- `pip install "pyhroff-mcpaudit[dynamic]"`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ class GroqAdapter(BaseAdapter):
             from groq import AsyncGroq
         except ImportError as exc:  # pragma: no cover
             raise ImportError(
-                "GroqAdapter requires the 'groq' package: pip install mcpaudit[dynamic]"
+                "GroqAdapter requires the 'groq' package: "
+                'pip install "pyhroff-mcpaudit[dynamic]"'
             ) from exc
         self._client = AsyncGroq(api_key=api_key)
         self._model = model

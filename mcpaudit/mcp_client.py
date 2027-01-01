@@ -262,7 +262,7 @@ class HttpMCPClient:
         try:
             import httpx
         except ImportError as exc:  # pragma: no cover
-            raise ImportError("HttpMCPClient requires httpx: pip install mcpaudit[http]") from exc
+            raise ImportError('HttpMCPClient requires httpx: pip install "pyhroff-mcpaudit[http]"') from exc
         self._client = httpx.AsyncClient(timeout=self._timeout)
         init = await self._request(
             "initialize",
